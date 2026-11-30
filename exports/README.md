@@ -2,7 +2,7 @@
 
 English | [简体中文](README.zh-CN.md)
 
-This directory contains **96 final harness artifacts from historical experiments**: 12 algorithms, two harness types (MiniAgent and Claude Code), and four benchmarks (SearchQA, HotpotQA, TerminalBench, and AppWorld).
+The `harnesses/` directory contains **96 final harness artifacts from historical experiments**: 12 algorithms, two harness types (MiniAgent and Claude Code), and four benchmarks (SearchQA, HotpotQA, TerminalBench, and AppWorld). The separate `initial-harnesses/` directory provides the initial GEPA / MiniAgent / AppWorld harness.
 
 ## Directory structure
 
@@ -10,6 +10,8 @@ This directory contains **96 final harness artifacts from historical experiments
 exports/
 ├── README.md
 ├── README.zh-CN.md
+├── initial-harnesses/
+│   └── gepa-miniagent-appworld/
 └── harnesses/
     └── <algorithm>-<agent>-<benchmark>/
 ```
@@ -46,6 +48,14 @@ agent:
 ```
 
 Provide the model connection, algorithm settings, and benchmark configuration as usual. Benchmark data, Docker images, model credentials, and original experiment logs are not included. Keep runtime outputs outside the artifact directories.
+
+## Initial GEPA / MiniAgent / AppWorld harness
+
+Use [initial-harnesses/gepa-miniagent-appworld/](initial-harnesses/gepa-miniagent-appworld/) for the pre-evolution baseline. The [experiment configuration](../examples/experiments/gepa-miniagent-appworld.yaml) points to this directory. The experiment launcher (`scripts/run_experiment.py`) resolves `agent.source_dir` relative to the YAML file; update it when copying the configuration elsewhere. For the direct `flashrsi` CLI, use an absolute `agent.source_dir` or a path relative to the working directory. Provide your AppWorld data path and model credentials as usual.
+
+This initial harness keeps its base [system prompt](initial-harnesses/gepa-miniagent-appworld/prompts/system.md), extraction prompt, runtime, and `appworld_execute` tool. Its [agent.yaml](initial-harnesses/gepa-miniagent-appworld/agent.yaml) has `skills: []`: the included `skills/main.md` is not loaded. Clearing the system prompt does not reproduce this baseline. The recorded Target settings are `max_tokens: 8192`, `max_turns: 30`, `timeout: 600`, and `reasoning_effort: high`.
+
+For this group, the initial and [final harness](harnesses/gepa-miniagent-appworld/) differ only in `prompts/system.md`. Use the initial directory to start evolution or evaluate the baseline; use the final directory to evaluate the evolved artifact.
 
 ## AppWorld compatibility and transfer across benchmarks
 
