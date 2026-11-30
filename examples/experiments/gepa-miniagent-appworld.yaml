@@ -16,7 +16,7 @@ agent:
     llm_max_retries: 1
   timeout: 600
   max_turns: 30
-  source_dir: ./harnesses/gepa-miniagent-appworld/target
+  source_dir: ../../exports/initial-harnesses/gepa-miniagent-appworld
 algorithm:
   name: gepa
   worker:

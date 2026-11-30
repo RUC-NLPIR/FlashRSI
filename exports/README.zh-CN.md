@@ -2,7 +2,7 @@
 
 [English](README.md) | 简体中文
 
-这里提供 **96 组历史实验最终选中的 harness 产物**：12 个算法、MiniAgent / Claude Code 两种 harness，以及 SearchQA、HotpotQA、TerminalBench、AppWorld 四个 benchmark。
+`harnesses/` 目录提供 **96 组历史实验最终选中的 harness 产物**：12 个算法、MiniAgent / Claude Code 两种 harness，以及 SearchQA、HotpotQA、TerminalBench、AppWorld 四个 benchmark。独立的 `initial-harnesses/` 目录提供 GEPA / MiniAgent / AppWorld 的初始 harness。
 
 ## 目录结构
 
@@ -10,6 +10,8 @@
 exports/
 ├── README.md
 ├── README.zh-CN.md
+├── initial-harnesses/
+│   └── gepa-miniagent-appworld/
 └── harnesses/
     └── <algorithm>-<agent>-<benchmark>/
 ```
@@ -46,6 +48,14 @@ agent:
 ```
 
 模型连接、算法参数和 benchmark 配置按通常方式填写。本目录不包含 benchmark 数据、Docker 镜像、模型凭据或原始实验日志。运行输出应保存在产物目录之外。
+
+## GEPA / MiniAgent / AppWorld 初始 harness
+
+演化前的基线使用 [initial-harnesses/gepa-miniagent-appworld/](initial-harnesses/gepa-miniagent-appworld/)。[对应实验配置](../examples/experiments/gepa-miniagent-appworld.yaml) 已指向该目录。实验启动器（`scripts/run_experiment.py`）按 YAML 文件所在目录解析 `agent.source_dir`，复制配置到其他位置时需要相应调整。直接使用 `flashrsi` CLI 时，请将 `agent.source_dir` 设为绝对路径或相对当前工作目录的路径。AppWorld 数据路径和模型凭据仍需自行提供。
+
+初始 harness 保留了基础 [system prompt](initial-harnesses/gepa-miniagent-appworld/prompts/system.md)、提取提示词、运行代码和 `appworld_execute` 工具。[agent.yaml](initial-harnesses/gepa-miniagent-appworld/agent.yaml) 中的 `skills: []` 表示未启用 skill，目录内的 `skills/main.md` 不会被加载。清空 system prompt 不等同于这个初始基线。历史 Target 配置为 `max_tokens: 8192`、`max_turns: 30`、`timeout: 600`、`reasoning_effort: high`。
+
+这一组的初始与[最终 harness](harnesses/gepa-miniagent-appworld/) 仅 `prompts/system.md` 不同。开始演化或评估基线时使用初始目录，评估演化后产物时使用最终目录。
 
 ## AppWorld 兼容性与跨 benchmark 迁移
 
