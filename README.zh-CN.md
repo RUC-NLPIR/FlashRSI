@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <a href="https://arxiv.org/search/?query=FlashRSI&amp;searchtype=all"><img src="https://img.shields.io/badge/Paper-arXiv-B31B1B?style=for-the-badge&amp;logo=arxiv&amp;logoColor=white" alt="Search arXiv for FlashRSI"></a>
+  <a href="https://github.com/RUC-NLPIR/FlashRSI/blob/main/assets/FlashRSI__Paper.pdf"><img src="https://img.shields.io/badge/Paper-PDF-B31B1B?style=for-the-badge" alt="阅读 FlashRSI 论文"></a>
   <a href="https://huggingface.co/datasets/RUC-NLPIR/FlashRSI"><img src="https://img.shields.io/badge/Datasets-Hugging%20Face-FF8C00?style=for-the-badge&amp;logo=huggingface&amp;logoColor=white" alt="FlashRSI datasets on Hugging Face"></a>
   <a href="https://deepwiki.com/RUC-NLPIR/FlashRSI"><img src="https://img.shields.io/badge/Ask%20DeepWiki-8B5CF6?style=for-the-badge" alt="Ask DeepWiki about FlashRSI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache--2.0-D22128?style=for-the-badge&amp;logo=apache&amp;logoColor=white" alt="Apache-2.0 License"></a><br>
@@ -30,6 +30,7 @@
 <div id="news">
   <h2>📣 最新动态</h2>
   <ul>
+    <li>[2026-12-09] 📄 <a href="https://github.com/RUC-NLPIR/FlashRSI/blob/main/assets/FlashRSI__Paper.pdf">FlashRSI 论文</a>已公开，欢迎阅读。</li>
     <li>[2026-11-17] 新增 JiuwenSwarm 单 Agent Target harness。原生进程从选中的 Snapshot 加载系统指令、代码、技能、自定义工具和配置。<a href="docs/agent-integration.md#jiuwenswarm">接入说明</a>。</li>
     <li>[2026-11-10]：🔍 已公开 <a href="https://ruc-nlpir.github.io/FlashRSI/experiments/">HotpotQA 演化记录</a>，涵盖 MiniAgent 和 Claude Code 上的 12 种 RSI 方法，支持交互查看 harness 改动与版本选择过程。</li>
     <li>[2026-11-09]：🔍 已公开 <a href="https://ruc-nlpir.github.io/FlashRSI/experiments/">SearchQA 演化记录</a>，涵盖 MiniAgent 和 Claude Code 上的 12 种 RSI 方法，支持交互查看 harness 改动与版本选择过程。</li>
