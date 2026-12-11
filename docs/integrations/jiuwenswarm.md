@@ -1,6 +1,6 @@
 # JiuwenSwarm
 
-JiuwenSwarm runs a single Target agent through its native Process SDK. FlashRSI starts a fresh process for each task, loads the selected Snapshot, and records the native output, events and usage. Choose `agent.work.normal` (default) or `agent.code.normal`. Configure a separate Worker under `algorithm.worker`.
+JiuwenSwarm runs a single Target or Worker agent through its native Process SDK. FlashRSI starts a fresh process for each invocation, loads that agent's selected Snapshot, and records the native output, events and usage. Choose `agent.work.normal` (default) or `agent.code.normal`. Configure the Worker independently under `algorithm.worker`.
 
 | Component | Snapshot files |
 | --- | --- |
@@ -71,3 +71,36 @@ python scripts/run_experiment.py --config examples/jiuwenswarm.local.yaml
 ```
 
 The launcher prepares the benchmark. Each SearchQA Target container installs the native wheels and their dependencies, then runs the selected skills and code with access to the configured model endpoint. For a host-executed Target, `agent.python` selects the Python interpreter with those dependencies installed.
+
+## Configure a Worker
+
+Both the standard `flashrsi run --config ...` CLI and the experiment launcher accept `algorithm.worker.type: agent` with `name: jiuwenswarm`. The Worker runs on the host, including when the Target runs in a benchmark container. Install the native wheels and their dependencies in a separate Python 3.12 environment on a compatible host; `agent.container_wheels` only prepares Target containers.
+
+For Linux x86-64, reuse the wheels built above:
+
+```bash
+python3.12 -m venv .venv-jiuwen-worker
+.venv-jiuwen-worker/bin/python -m pip install .cache/jiuwenswarm/wheels/*.whl
+```
+
+Keep the algorithm's existing settings and replace its `worker` block:
+
+```yaml
+algorithm:
+  name: skillopt
+  worker:
+    type: agent
+    name: jiuwenswarm
+    python: /absolute/path/to/.venv-jiuwen-worker/bin/python
+    mode: agent.work.normal
+    max_turns: 10
+    timeout: 300
+    llm:
+      model_name: YOUR_WORKER_MODEL
+      base_url: https://your-provider.example/v1
+      api_key: YOUR_WORKER_API_KEY
+```
+
+For the experiment launcher, use `api_key: null` and supply `FLASHRSI_WORKER_API_KEY` instead. The direct CLI needs credentials in its configuration or CLI overrides. Target credentials are not inherited. An optional `algorithm.worker.source_dir` selects the Worker's own prompt, skills, tools and runtime; it is distinct from the Target's candidate directory.
+
+For `ask`, Jiuwen returns analysis or candidate text (for example, SkillOpt applies the returned skill patch). For `edit`, the algorithm's candidate checkout becomes Jiuwen's native working/project directory, and file changes are captured by the algorithm after the call. The framework appends the corresponding Worker instructions to the native agent instructions for that call only, without writing them into either Snapshot. Native tool policies still apply; a candidate edit must be performed in the supplied directory. This instruction scope is not an operating-system sandbox.
