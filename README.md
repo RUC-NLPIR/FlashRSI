@@ -13,7 +13,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/RUC-NLPIR/FlashRSI/blob/main/assets/FlashRSI__Paper.pdf"><img src="https://img.shields.io/badge/Paper-PDF-B31B1B?style=for-the-badge" alt="Read the FlashRSI paper"></a>
+  <a href="https://www.preprints.org/manuscript/202612.1353"><img src="https://img.shields.io/badge/Paper-Preprints.org-B31B1B?style=for-the-badge" alt="Read the FlashRSI paper"></a>
   <a href="https://huggingface.co/datasets/RUC-NLPIR/FlashRSI"><img src="https://img.shields.io/badge/Datasets-Hugging%20Face-FF8C00?style=for-the-badge&amp;logo=huggingface&amp;logoColor=white" alt="FlashRSI datasets on Hugging Face"></a>
   <a href="https://deepwiki.com/RUC-NLPIR/FlashRSI"><img src="https://img.shields.io/badge/Ask%20DeepWiki-8B5CF6?style=for-the-badge" alt="Ask DeepWiki about FlashRSI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache--2.0-D22128?style=for-the-badge&amp;logo=apache&amp;logoColor=white" alt="Apache-2.0 License"></a><br>
@@ -31,7 +31,7 @@
 <div id="news">
   <h2>📣 Latest News</h2>
   <ul>
-    <li>[Dec 09, 2026] 📄 The <a href="https://github.com/RUC-NLPIR/FlashRSI/blob/main/assets/FlashRSI__Paper.pdf">FlashRSI paper</a> is now available.</li>
+    <li>[Dec 09, 2026] 📄 The <a href="https://www.preprints.org/manuscript/202612.1353">FlashRSI paper</a> is now available.</li>
     <li>[Nov 17, 2026] JiuwenSwarm is now available as a single-agent Target harness. Its native process loads the system instructions, code, skills, custom tools, and configuration from the selected Snapshot. <a href="docs/integrations/jiuwenswarm.md">Setup guide</a>.</li>
     <li>[Nov 10, 2026]: 🔍 We have released <a href="https://ruc-nlpir.github.io/FlashRSI/experiments/">HotpotQA evolution records</a> for 12 RSI methods on MiniAgent and Claude Code, with interactive harness diffs and selection histories.</li>
     <li>[Nov 09, 2026]: 🔍 We have released <a href="https://ruc-nlpir.github.io/FlashRSI/experiments/">SearchQA evolution records</a> for 12 RSI methods on MiniAgent and Claude Code, with interactive harness diffs and selection histories.</li>
