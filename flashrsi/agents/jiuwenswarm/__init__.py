@@ -196,14 +196,19 @@ class JiuwenSwarm(Agent):
                 request["skills"] = list(skills)
             # Older Snapshots predate the prompt component and use the native default.
             instruction_path = files / self.instruction_file
+            instructions = ""
             if instruction_path.is_file():
                 instructions = instruction_path.read_text(encoding="utf-8").strip()
-                if instructions:
-                    request["agent"] = {
-                        "name": "jiuwenswarm",
-                        "instructions": instructions,
-                        "skills": list(skills),
-                    }
+            if config.get("_worker_system_prompt"):
+                instructions = "\n\n".join(
+                    part for part in (instructions, config["_worker_system_prompt"]) if part
+                )
+            if instructions:
+                request["agent"] = {
+                    "name": "jiuwenswarm",
+                    "instructions": instructions,
+                    "skills": list(skills),
+                }
             definitions, scripts = load_tools(files / "tools")
             if definitions:
                 request["host_tools"] = definitions

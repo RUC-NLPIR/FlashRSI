@@ -141,6 +141,12 @@ def _role(config, label, kind):
         raise ValueError(
             f"{label}.llm.api_key is required; credentials are independent for each role"
         )
+    elif kind == "jiuwenswarm":
+        for key in ("model_name", "base_url", "api_key"):
+            if not llm.get(key):
+                raise ValueError(
+                    f"{label}.llm.{key} is required; credentials are independent for each role"
+                )
     elif kind == "pi":
         if not llm.get("api_key"):
             raise ValueError(

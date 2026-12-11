@@ -65,6 +65,7 @@ _BENCHMARK_EXTRAS = {
     "tau3_banking": ("tau2",),
 }
 _AGENT_EXTRAS = {
+    "jiuwenswarm": "jiuwenswarm",
     "miniagent": "miniagent",
     "claude_code": "claude-code",
     "codex": "codex",
@@ -190,7 +191,7 @@ def _plan(config):
         )
     ):
         raise ValueError(
-            "Choose miniagent, claude_code, codex, pi, hermes, openclaw or opencode for either role; jiuwenswarm is Target-only and llm is Worker-only"
+            "Choose miniagent, claude_code, codex, pi, hermes, openclaw, opencode or jiuwenswarm for either role; llm is Worker-only"
         )
     if not evaluating:
         algorithm_names = {
@@ -215,6 +216,12 @@ def _plan(config):
         extras.append("harbor")
     requirements = []
     prerequisites = []
+    if worker == "jiuwenswarm":
+        prerequisites.append(
+            "JiuwenSwarm Worker requires native wheels installed in its host Python "
+            "environment; algorithm.worker.python can select that interpreter "
+            "(see docs/integrations/jiuwenswarm.md)"
+        )
     if "codex" in {target, worker}:
         prerequisites.append(
             "Codex requires explicit API keys and a streaming Responses API endpoint"

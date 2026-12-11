@@ -310,8 +310,6 @@ async def _prepare(config):
     """Initialize search, including its independent Worker and algorithm checks."""
     algorithm_type = _lookup(_ALGORITHMS, config.algorithm.name, "algorithm")
     worker_config = config.algorithm.worker
-    if worker_config.type == "agent" and worker_config.name == "jiuwenswarm":
-        raise ValueError("JiuwenSwarm is available as a Target only")
     worker_type = (
         LLM
         if worker_config.type == "llm"

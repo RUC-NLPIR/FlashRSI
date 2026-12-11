@@ -327,7 +327,9 @@ Review 顺序：`components.yaml` → 适配类 `_run` → `_entry.py` → 上�
 
 ## JiuwenSwarm
 
-设置 `agent.name: jiuwenswarm` 即可选择单 Agent Target。原生 Process SDK 在每道题的新进程中，从当前 Snapshot 加载系统指令 `prompts/system.md`、JiuwenSwarm 的提示词构建模块 `prompt_builder.py`、openJiuwen 的 ReAct 循环 `react_agent.py`、`skills/` 和 `config.yaml`；其余运行时由固定版本的 wheels 提供。可用模式为 `agent.work.normal` 和 `agent.code.normal`。模型连接由 `agent.llm` 提供，演化 Worker 单独配置。
+设置 `agent.name: jiuwenswarm` 即可选择单 Agent Target；设置 `algorithm.worker.type: agent` 和 `algorithm.worker.name: jiuwenswarm` 可选择 Jiuwen Worker，标准 CLI 和一键启动器均支持。原生 Process SDK 在每次调用的新进程中，从该角色的 Snapshot 加载系统指令 `prompts/system.md`、JiuwenSwarm 的提示词构建模块 `prompt_builder.py`、openJiuwen 的 ReAct 循环 `react_agent.py`、`skills/` 和 `config.yaml`；其余运行时由固定版本的 wheels 提供。可用模式为 `agent.work.normal` 和 `agent.code.normal`。Target 与 Worker 分别使用 `agent.llm` 和 `algorithm.worker.llm`，不会互相继承凭据。
+
+Worker 在宿主环境运行，可通过 `algorithm.worker.python` 指定已安装原生 wheels 及其依赖的 Python 解释器；Target 的 `container_wheels` 不会替 Worker 安装宿主依赖。`ask` 返回分析或候选文本；`edit` 将算法提供的候选目录作为原生工作目录，由算法在调用后捕获文件改动。框架在每次调用中追加对应 Worker 指令，不改写 Snapshot。原生工具策略仍然有效，提示词约束不等于操作系统沙箱。[Worker 配置示例](integrations/jiuwenswarm.md#configure-a-worker)
 
 在 Linux x86-64 上运行 Docker benchmark 时，先构建固定版本的原生 wheels，将输出目录的绝对路径填入 `agent.container_wheels`。使用 SkillOpt 时，可用准备脚本创建带 QA 技能的初始目录，再将其绝对路径填入 `agent.source_dir`。[构建命令和配置示例](integrations/jiuwenswarm.md)
 
