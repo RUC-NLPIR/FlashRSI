@@ -265,17 +265,22 @@ def prepare(config):
             ]
             for role, values in splits.items()
         }
-        code = {}
-        for relative in (
-            "evaluation/evaluation.py",
-            "evaluation/open_spreadsheet.py",
-            "SWE-agent/spreadsheet.Dockerfile",
+        from flashrsi.benchmarks.spreadsheetbench2._data import _release
+
+        revision_id, code_revision, archive_name, resources = _release(
+            config["version"]
+        )
+        if config["version"] == "verified" and (
+            manifest["source"].get("revision") != revision_id
+            or manifest["source"].get("code_revision") != code_revision
         ):
-            code[relative] = str(get("upstream/code/" + relative))
+            raise ValueError(
+                "SpreadsheetBench2 Verified requires the matching dataset and grader"
+            )
         config.pop("data_path")
         config["_prepared_spreadsheet"] = {
-            "archive": str(get("upstream/spreadsheetbench-v2-09-10.zip")),
-            "code": code,
+            "archive": str(get("upstream/" + archive_name)),
+            "code": {name: str(get("upstream/code/" + name)) for name in resources},
         }
     elif name == "appworld":
         bundle = get("data-0.1.0.bundle")

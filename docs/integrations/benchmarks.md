@@ -47,7 +47,7 @@ link to the corresponding integration or configuration guide.
 | Documents | [Harvey LAB](../../flashrsi/benchmarks/harvey_lab) | Legal document work | Dual-judge all-pass rate | configured | configured | configured | [Index](../benchmark-quickstart.md) |
 | Documents | [JobBench](../../flashrsi/benchmarks/jobbench) | Professional file delivery | Weighted rubric reward | configured | configured | configured | [Guide](../coding-working-benchmarks.md) |
 | Documents | [SpreadsheetBench V1](../../flashrsi/benchmarks/spreadsheetbench) | Spreadsheet manipulation | Hard restriction | 399 | 110 | 400 | [Guide](../gisa-spreadsheetbench.md) |
-| Documents | [SpreadsheetBench 2](../../flashrsi/benchmarks/spreadsheetbench2) | Spreadsheet debugging and modeling | LibreOffice verifier | configured | configured | configured | [Guide](../coding-working-benchmarks.md) |
+| Documents | [SpreadsheetBench 2](../../flashrsi/benchmarks/spreadsheetbench2) | Spreadsheet debugging and modeling (Verified) | LibreOffice verifier | 94 | 44 | 109 | [Guide](../coding-working-benchmarks.md) |
 | Tool use | [AppWorld](../../flashrsi/benchmarks/appworld) | Application and API automation | Task-completion reward | configured | configured | configured | [Setup](../appworld-independent-evolution.md) |
 | Tool use | [BFCL V4](../../flashrsi/benchmarks/bfcl) | Multi-turn function calling | Conversation success | configured | configured | configured | [Index](../benchmark-quickstart.md) |
 | Tool use | [WorkBench](../../flashrsi/benchmarks/workbench) | Workplace database tasks | Database-state correctness | configured | configured | configured | [Guide](../workbench.md) |

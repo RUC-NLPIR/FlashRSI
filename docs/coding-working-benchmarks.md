@@ -42,6 +42,26 @@ SWE-bench Verified 的解题容器在依赖准备完毕后只允许访问显式�
 
 ## SpreadsheetBench 2
 
+### SpreadsheetBench 2 Verified
+
+[快速示例](../examples/quickstarts/spreadsheetbench2_opro.yaml)使用 `benchmark.name: spreadsheetbench2` 和 HF 配置 `spreadsheetbench2_verified`。
+[Verified 版](https://spreadsheetbench.github.io/blog/spreadsheetbench-2-verified/)共 247 题，包含 Debugging 99 题、Financial_Model 67 题和 Template 81 题。
+FlashRSI 按分类和任务 ID 保留原版中的划分归属，得到 train 94、dev 44、test 109。同一工作簿可能对应多道题。
+示例中的 `limit: 3` 让每个划分各取一题，移除该行即可使用全量。HF 配置使用 `split: auto` 和 `category: all`。
+
+若直接使用[上游数据](https://huggingface.co/datasets/KAKA22/SpreadsheetBench-v2/tree/639f0bb8ddcc547cc35d40b8270458935cc8da64)，
+移除 `dataset` 配置，设置 `benchmark.version: verified` 并自行指定 `split_counts`。本地 `data_path` 可指向解压后的 `spreadsheetbench-v2-verified/`。
+原生模式不会自动套用 HF 的固定划分。
+
+Verified 使用[对应的官方评分代码](https://github.com/RUCKBReasoning/SpreadsheetBench-2/tree/3f71185636520f659f1edf303bd1b4d5451bb46b)和 LibreOffice 26.8.1.1，需要启用 BuildKit 的 Docker。
+构建时重算输入、恢复 Excel 数据表定义并清理编辑痕迹。Agent 读取 `/app/input.xlsx`，将结果写入 `/logs/artifacts/<原始id>_output.xlsx`。
+独立评分容器对输入、标准答案和交付物的副本重算，保留原件供公式检查。主指标为官方 `accuracy`。
+输入或标准答案无法重算时，评分器报错。交付物缺失或无法重算时按官方规则计零。
+
+### SpreadsheetBench 2 原版
+
+原生配置省略 `version` 时仍使用原版。HF 配置 `spreadsheetbench2` 仍提供 120 / 57 / 120 的固定划分。
+
 固定[官方代码](https://github.com/RUCKBReasoning/SpreadsheetBench-2/tree/a7bdc2d358e052d35a94768e1f487c0d9e9c0011)
 commit `a7bdc2d358e052d35a94768e1f487c0d9e9c0011`，以及
 [官方数据集](https://huggingface.co/datasets/KAKA22/SpreadsheetBench-v2/tree/5a2215ed4121945ab09d8723df2995602090b042)

@@ -7,11 +7,10 @@ from flashrsi.benchmarks._data import _split_tasks
 from flashrsi.benchmarks._harbor import _grade, _task_from_directory
 from flashrsi.benchmarks.spreadsheetbench2._data import (
     _CATEGORIES,
-    _REVISION,
     _SOURCE,
     _UPSTREAM,
-    _UPSTREAM_REVISION,
     _prepare_tasks,
+    _release,
 )
 from flashrsi.core import Benchmark
 
@@ -40,12 +39,15 @@ class SpreadsheetBench2(Benchmark):
                 "SpreadsheetBench2 category must be Debugging, Financial_Model, "
                 "Template or all; Visualization is not supported"
             )
+        self.version = self.config.get("version", "original")
+        revision, code_revision, _, _ = _release(self.version)
         self.metadata = MappingProxyType(
             {
                 "source": _SOURCE,
-                "revision": _REVISION,
+                "revision": revision,
+                "version": self.version,
                 "evaluator_source": _UPSTREAM,
-                "evaluator_revision": _UPSTREAM_REVISION,
+                "evaluator_revision": code_revision,
                 "category": self.category,
                 "scoring": "official-accuracy-libreoffice",
             }
@@ -63,11 +65,8 @@ class SpreadsheetBench2(Benchmark):
             directories, provenance = _prepare_tasks(
                 self.category,
                 self.config.get("data_path"),
-                **(
-                    {"prepared": self.config["_prepared_spreadsheet"]}
-                    if self.config.get("_prepared_spreadsheet")
-                    else {}
-                ),
+                prepared=self.config.get("_prepared_spreadsheet"),
+                version=self.version,
             )
             self.metadata = MappingProxyType({**self.metadata, **provenance})
             self._splits = _split_tasks(
