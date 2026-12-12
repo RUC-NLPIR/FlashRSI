@@ -265,7 +265,8 @@ def test_runner_resolves_hf_for_frozen_evaluation_without_changing_snapshot(
     from flashrsi.config import load_config
     from flashrsi.integrations import supplied_context
 
-    async def setup(docker, name, network, payload, config, timeout):
+    async def setup(docker, name, network, payload, config, timeout, *, drop_net_raw):
+        assert drop_net_raw
         request = json.loads((payload / "request.json").read_text())
         assert "SECRET_LABEL" not in request["prompt"]
         assert set(request) == {"agent_class", "config_yaml", "snapshot_path", "prompt"}
@@ -278,8 +279,8 @@ def test_runner_resolves_hf_for_frozen_evaluation_without_changing_snapshot(
     monkeypatch.setattr(supplied_context.shutil, "which", lambda name: name)
     monkeypatch.setattr(supplied_context, "_setup", setup)
     monkeypatch.setattr(
-        supplied_context,
-        "_run",
+        supplied_context._model_egress,
+        "run",
         AsyncMock(return_value=Trajectory(output="SECRET_LABEL")),
     )
     monkeypatch.setattr(supplied_context, "_cleanup", AsyncMock())
@@ -290,7 +291,11 @@ def test_runner_resolves_hf_for_frozen_evaluation_without_changing_snapshot(
             "agent": {
                 "name": "miniagent",
                 "source_dir": str(source),
-                "llm": {"model_name": "fixture", "api_key": "fixture"},
+                "llm": {
+                    "model_name": "fixture",
+                    "api_key": "fixture",
+                    "base_url": "https://model.invalid/v1",
+                },
             },
             "benchmark": benchmark_config,
         }
@@ -611,7 +616,12 @@ def test_prepared_profiles_cover_registered_benchmarks_except_hle():
     from flashrsi import _hf, runner
 
     assert set(_hf.BENCHMARKS) == set(runner._BENCHMARKS) - {"hle"}
-    assert len(_hf.PROFILES) == 34
+    assert len(_hf.PROFILES) == 38
+    assert _hf.PROFILES["spreadsheetbench2"][1]["version"] == "original"
+    assert _hf.PROFILES["spreadsheetbench2_verified"] == (
+        "spreadsheetbench2",
+        {"category": "all", "version": "verified"},
+    )
     assert not _hf.selected(
         {"name": "hle", "dataset": {"source": _hf.REPO, "config": "hle"}}
     )

@@ -76,7 +76,7 @@
   and independent model settings in one YAML/CLI experiment. Resource scopes and execution roles can
   change without writing a new runner.
 - 🧪 **33 Benchmarks and 14 RSI Methods**: Covers question answering, reasoning, mathematics, coding,
-  web research, documents, tool use, and interactive tasks, with **37 pinned Hugging Face
+  web research, documents, tool use, and interactive tasks, with **38 pinned Hugging Face
   configurations** for 32 suites, plus runnable adaptations of OPRO, GEPA, EvoPrompt, ACE, SkillOpt, SkillAdam,
   Evo-Harness, AHE, ADAS, DarwinX, Meta-Harness, ModularRSI, RRSI, and Arbor.
 - 🧠 **Native Harnesses and Reproducible Evidence**: MiniAgent, Claude Code, Codex, Pi, Hermes, OpenClaw, OpenCode, and JiuwenSwarm map prompts,
@@ -700,7 +700,7 @@ FlashRSI currently supports eight harness integrations; additional integrations 
 
 FlashRSI supports **33 benchmark suites** across question answering, reasoning, mathematics, coding,
 web research, documents, tool use, and interactive tasks. The table below summarizes each suite's task,
-and primary metric. **37 pinned Hugging Face configurations** are available for 32 suites, while native
+and primary metric. **38 pinned Hugging Face configurations** are available for 32 suites, while native
 data sources remain supported. WebShop provides task IDs on HF and requires its native catalog and index separately.
 
 | Domain | Benchmark | Task | Primary metric |
@@ -730,7 +730,7 @@ data sources remain supported. WebShop provides task IDs on HF and requires its 
 | Documents | [Harvey LAB](flashrsi/benchmarks/harvey_lab) | Legal document work | All-pass rate |
 | Documents | [JobBench](flashrsi/benchmarks/jobbench) | Professional file delivery | Reward |
 | Documents | [SpreadsheetBench V1](flashrsi/benchmarks/spreadsheetbench) | Full train/dev and Verified test workbooks | Hard restriction |
-| Documents | [SpreadsheetBench 2](flashrsi/benchmarks/spreadsheetbench2) | Spreadsheet debugging and modeling | Reward |
+| Documents | [SpreadsheetBench 2](flashrsi/benchmarks/spreadsheetbench2) ([Verified](docs/coding-working-benchmarks.md#spreadsheetbench-2-verified)) | Spreadsheet debugging and modeling | Reward |
 | Tool use | [AppWorld](flashrsi/benchmarks/appworld) | Application and API automation | Reward |
 | Tool use | [BFCL V4](flashrsi/benchmarks/bfcl) | Multi-turn function calling | Reward |
 | Tool use | [WorkBench](flashrsi/benchmarks/workbench) | Workplace database tasks | Correctness |

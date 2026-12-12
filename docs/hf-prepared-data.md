@@ -1,6 +1,6 @@
 # HF 数据源
 
-当前推荐固定 revision 为 `5976205472dde244a54652715aec9b3bcc721fc7`，覆盖 **32 个 Benchmark、37 份 HF 实验配置**。HLE 继续单独使用官方 HF `cais/hle` 的纯文本题目。已有适配器的原生默认来源保留；GISA 和 SpreadsheetBench V1 使用本页的 HF prepared 数据源。
+当前推荐固定 revision 为 `7cb09ed00158ae59700e86ffbea4da3532f1dfe8`，覆盖 **32 个 Benchmark、38 份 HF 实验配置**。HLE 继续单独使用官方 HF `cais/hle` 的纯文本题目。已有适配器的原生默认来源保留；GISA 和 SpreadsheetBench V1 使用本页的 HF prepared 数据源。
 
 WebShop 的 HF 包只提供任务 ID，完整商品库和索引仍需另行准备，见 [WebShop 说明](webshop.md)。
 
@@ -11,7 +11,7 @@ benchmark:
   name: terminal_bench
   dataset:
     source: RUC-NLPIR/FlashRSI
-    revision: 5976205472dde244a54652715aec9b3bcc721fc7
+    revision: 7cb09ed00158ae59700e86ffbea4da3532f1dfe8
     config: terminal_bench_2_0
   split: auto
   limit: 3  # 可选；省略时加载完整发布划分
@@ -47,6 +47,7 @@ benchmark:
 | `officeqa_pro` | `officeqa_pro` | `officeqa_pro` | 53 / 27 / 53 |
 | `searchqa` | `searchqa` | `searchqa` | 400 / 200 / 1400 |
 | `spreadsheetbench` | `spreadsheetbench` | `spreadsheetbench/1` | 399 / 110 / 400（空指令过滤后） |
+| `spreadsheetbench2` | `spreadsheetbench2_verified` | `spreadsheetbench/2-verified` | 94 / 44 / 109 |
 | `spreadsheetbench2` | `spreadsheetbench2` | `spreadsheetbench/2` | 120 / 57 / 120 |
 | `supergpqa` | `supergpqa` | `supergpqa` | 600 / 400 / 1000 |
 | `swe_bench` | `swe_bench` | `swe_bench/verified` | 200 / 100 / 200 |
@@ -76,7 +77,7 @@ HotpotQA 使用后续发布的 300 题 test 划分（train/dev 为 150/300），
 - **ALFWorld**：只下载约 8 MB 的精选原生 JSON + TW-PDDL 游戏包，不下载原始 ZIP 或视觉权重。仍需 Linux/WSL/macOS、Python 3.11/3.12 与对应运行依赖。
 - **Harvey LAB**：当前包是 120 个自包含法律任务及其文档、原生 rubrics；不是完整 2,010 题镜像。独立双 Judge 配置保持现有约定。
 - **GISA / SpreadsheetBench V1**：题目、工作簿案例、官方评分方式与运行示例见[接入指南](gisa-spreadsheetbench.md)。
-- **SpreadsheetBench2**：只含 Debugging、Financial_Model、Template；`category: all` 不包含 Visualization。需 Docker + Harbor。
+- **SpreadsheetBench2**：推荐使用 [Verified](coding-working-benchmarks.md#spreadsheetbench-2-verified) 的 247 题及配套评分器。原版 297 题仍可使用。两个 HF 配置均要求 `category: all`，只含 Debugging、Financial_Model、Template，需 Docker + Harbor。
 - **SWE-bench Pro / DeepSWE**：使用所选原生任务目录，保留 Harbor 的原生网络与 verifier 约束；SWE-bench Pro 此配置为 `subset: all`。
 
 其他 benchmark 的运行条件和独立模型配置沿用[配置索引](benchmark-quickstart.md)。例如 WideSearch 仍需搜索/抓取服务和 Judge，TravelPlanner 仍需独立 postprocess。

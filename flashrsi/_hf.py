@@ -3,7 +3,7 @@
 from collections.abc import Mapping
 
 REPO = "RUC-NLPIR/FlashRSI"
-REVISION = "5976205472dde244a54652715aec9b3bcc721fc7"
+REVISION = "7cb09ed00158ae59700e86ffbea4da3532f1dfe8"
 LEGACY_REVISIONS = {
     "1b976eec446eec4cb5354c07bc81b27f92b69c49",
     "f950bd8dc40a9b498d9b1edbf5ca71720a38cd3d",
@@ -42,7 +42,14 @@ PROFILES = {
 PROFILES.update(
     {
         "terminal_bench_2_0": ("terminal_bench", {"version": "2.0"}),
-        "spreadsheetbench2": ("spreadsheetbench2", {"category": "all"}),
+        "spreadsheetbench2": (
+            "spreadsheetbench2",
+            {"category": "all", "version": "original"},
+        ),
+        "spreadsheetbench2_verified": (
+            "spreadsheetbench2",
+            {"category": "all", "version": "verified"},
+        ),
         "swe_bench_pro": ("swe_bench_pro", {"subset": "all"}),
         **{
             f"tau2_{d}": ("tau2", {"domain": d, "task_split": "base"})

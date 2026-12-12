@@ -22,25 +22,61 @@ _UPSTREAM_REVISION = "a7bdc2d358e052d35a94768e1f487c0d9e9c0011"
 _CATEGORIES = ("Debugging", "Financial_Model", "Template")
 
 
-def _prepare_tasks(category, data_path, prepared=None):
-    upstream = (
-        None
-        if prepared
-        else _download_git(_UPSTREAM, _UPSTREAM_REVISION, ["evaluation", "SWE-agent"])
-    )
-    native = {
-        name: (
-            Path(prepared["code"]["evaluation/" + name])
-            if prepared
-            else upstream / "evaluation" / name
-        ).read_bytes()
-        for name in ("evaluation.py", "open_spreadsheet.py")
-    }
-    dockerfile = (
-        Path(prepared["code"]["SWE-agent/spreadsheet.Dockerfile"])
-        if prepared
-        else upstream / "SWE-agent/spreadsheet.Dockerfile"
-    ).read_text(encoding="utf-8")
+_DOCKERFILE = "SWE-agent/spreadsheet.Dockerfile"
+_ORIGINAL_FILES = (
+    "evaluation/evaluation.py",
+    "evaluation/open_spreadsheet.py",
+    _DOCKERFILE,
+)
+_TOOLS = (
+    "SWE-agent/tools/view_xlsx/bin/view_xlsx",
+    "SWE-agent/tools/submit/bin/submit",
+)
+_INPUT_HELPERS = (
+    "harbor/sanitize_input.py",
+    "harbor/sanitize_package.py",
+    "harbor/unused_strings.py",
+)
+_RECALC = (
+    "evaluation/open_spreadsheet.py",
+    "evaluation/recalc.py",
+    "evaluation/datatables.py",
+)
+_VERIFIED_FILES = (
+    *_ORIGINAL_FILES,
+    *_TOOLS,
+    *_INPUT_HELPERS,
+    *_RECALC[1:],
+    "evaluation/root_failures.py",
+)
+
+
+def _release(version):
+    if version == "original":
+        return _REVISION, _UPSTREAM_REVISION, _ARCHIVE, _ORIGINAL_FILES
+    if version == "verified":
+        return (
+            "639f0bb8ddcc547cc35d40b8270458935cc8da64",
+            "3f71185636520f659f1edf303bd1b4d5451bb46b",
+            "spreadsheetbench-v2-verified.zip",
+            _VERIFIED_FILES,
+        )
+    raise ValueError("SpreadsheetBench2 version must be original or verified")
+
+
+def _prepare_tasks(category, data_path, prepared=None, version="original"):
+    revision, code_revision, archive_name, resources = _release(version)
+    verified = version == "verified"
+    if prepared:
+        native = {name: Path(prepared["code"][name]).read_bytes() for name in resources}
+    else:
+        paths = ["evaluation", "SWE-agent"]
+        if verified:
+            paths.append("harbor")
+        upstream = _download_git(_UPSTREAM, code_revision, paths)
+        native = {name: (upstream / name).read_bytes() for name in resources}
+    dockerfile = native[_DOCKERFILE].decode("utf-8").replace("\r\n", "\n")
+    archive_root = "spreadsheetbench-v2-verified" if verified else "spreadsheetbench-v2"
     categories = _CATEGORIES if category == "all" else (category,)
     root = None
     if data_path is not None:
@@ -61,9 +97,9 @@ def _prepare_tasks(category, data_path, prepared=None):
                     if prepared
                     else hf_hub_download(
                         _SOURCE,
-                        _ARCHIVE,
+                        archive_name,
                         repo_type="dataset",
-                        revision=_REVISION,
+                        revision=revision,
                     )
                 )
             )
@@ -78,7 +114,7 @@ def _prepare_tasks(category, data_path, prepared=None):
             ):
                 raise ValueError(f"Invalid SpreadsheetBench2 relative path: {relative}")
             if archive is not None:
-                return archive.read(f"spreadsheetbench-v2/{category}/{relative}")
+                return archive.read(f"{archive_root}/{category}/{relative}")
             file = (root / category / relative).resolve()
             if not file.is_relative_to(root):
                 raise ValueError(
@@ -114,6 +150,7 @@ def _prepare_tasks(category, data_path, prepared=None):
                         read(selected, row["golden_response_path"]),
                         native,
                         dockerfile,
+                        verified,
                     )
                 )
     return directories, (
@@ -121,9 +158,7 @@ def _prepare_tasks(category, data_path, prepared=None):
     )
 
 
-def _materialize(category, row, workbook, golden, native, dockerfile):
-    from harbor.models.task.task import Task as HarborTask
-
+def _original_files(category, row, workbook, golden, native, dockerfile):
     package = Path(__file__).parent
     recalculate = (package / "_recalculate.py").read_bytes()
     # Preserve the original filename: the official Debugging grader selects
@@ -137,6 +172,83 @@ def _materialize(category, row, workbook, golden, native, dockerfile):
             "golden_response_path": "golden.xlsx",
         },
     }
+    return {
+        "environment/Dockerfile": (
+            dockerfile + "\n"
+            "RUN pip install tqdm\n"
+            "COPY open_spreadsheet.py _recalculate.py /opt/spreadsheetbench2/\n"
+            "COPY input.xlsx /app/input.xlsx\n"
+            "RUN /usr/local/bin/python /opt/spreadsheetbench2/_recalculate.py /app/input.xlsx\n"
+            "RUN mkdir -p /logs/artifacts && chmod 444 /app/input.xlsx\n"
+            "WORKDIR /app\n"
+        ).encode(),
+        "environment/input.xlsx": workbook,
+        "environment/open_spreadsheet.py": native["evaluation/open_spreadsheet.py"],
+        "environment/_recalculate.py": recalculate,
+        # Harbor builds a separate verifier from tests/, not environment/.
+        # Install the same native tools there; private grading files belong
+        # only to that container, never in the agent's image.
+        # Separate mode skips verifier test upload: this private image must
+        # already contain /tests. Its context is never used for the agent.
+        "tests/Dockerfile": (
+            dockerfile + "\nRUN pip install tqdm\nCOPY . /tests/\n"
+        ).encode(),
+        "tests/test.sh": b"#!/bin/bash\nset -euo pipefail\n/usr/local/bin/python /tests/_verify.py\n",
+        "tests/_verify.py": (package / "_verify.py").read_bytes(),
+        "tests/_recalculate.py": recalculate,
+        "tests/evaluation.py": native["evaluation/evaluation.py"],
+        "tests/open_spreadsheet.py": native["evaluation/open_spreadsheet.py"],
+        "tests/record.json": json.dumps(record, ensure_ascii=False).encode(),
+        "tests/" + private_input: workbook,
+        "tests/golden.xlsx": golden,
+    }
+
+
+def _verified_files(category, row, workbook, golden, native, dockerfile):
+    package = Path(__file__).parent
+    # Both Docker builds use the upstream recipe, including its COPY of the CLI tools.
+    files = {
+        f"{context}/{tool}": native[tool]
+        for context in ("environment", "tests")
+        for tool in _TOOLS
+    }
+    for name in (*_RECALC, *_INPUT_HELPERS):
+        files["environment/prepare/" + Path(name).name] = native[name]
+    for name in (*_RECALC, "evaluation/evaluation.py", "evaluation/root_failures.py"):
+        files["tests/" + Path(name).name] = native[name]
+    # Keep the original filenames for Debugging's filename-based comparison modes.
+    # The verifier needs the untouched golden as well as its recalculated copy.
+    root = f"tests/data/{category}/"
+    files.update(
+        {
+            "environment/prepare/input.xlsx": workbook,
+            "environment/prepare/prepare.py": (
+                package / "_verified_input.py"
+            ).read_bytes(),
+            "environment/Dockerfile": (
+                dockerfile + "\nWORKDIR /app\n"
+                "RUN --mount=type=bind,source=prepare,target=/opt/prepare "
+                f"python /opt/prepare/prepare.py {category}\n"
+                "RUN mkdir -p /logs/artifacts && chmod 444 /app/input.xlsx\n"
+            ).encode(),
+            "tests/Dockerfile": (
+                dockerfile + "\nENV SSB_DATA_ROOT=/tests/data\nCOPY . /tests/\n"
+            ).encode(),
+            "tests/test.sh": b"#!/bin/bash\nset -euo pipefail\n/usr/local/bin/python /tests/_verify.py\n",
+            "tests/_verify.py": (package / "_verified_verify.py").read_bytes(),
+            "tests/record.json": json.dumps(
+                {"category": category, "row": row}, ensure_ascii=False
+            ).encode(),
+            root + row["spreadsheet_path"]: workbook,
+            root + row["golden_response_path"]: golden,
+        }
+    )
+    return files
+
+
+def _materialize(category, row, workbook, golden, native, dockerfile, verified):
+    from harbor.models.task.task import Task as HarborTask
+
     files = {
         "instruction.md": (
             row["instruction"] + "\n\nSpreadsheetBench2 task environment:\n"
@@ -154,35 +266,9 @@ def _materialize(category, row, workbook, golden, native, dockerfile):
             '[verifier]\ntimeout_sec = 600\nenvironment_mode = "separate"\n'
             "[environment]\nbuild_timeout_sec = 1800\ncpus = 2\nmemory_mb = 4096\n"
         ).encode(),
-        "environment/Dockerfile": (
-            dockerfile + "\n"
-            "RUN pip install tqdm\n"
-            "COPY open_spreadsheet.py _recalculate.py /opt/spreadsheetbench2/\n"
-            "COPY input.xlsx /app/input.xlsx\n"
-            "RUN /usr/local/bin/python /opt/spreadsheetbench2/_recalculate.py /app/input.xlsx\n"
-            "RUN mkdir -p /logs/artifacts && chmod 444 /app/input.xlsx\n"
-            "WORKDIR /app\n"
-        ).encode(),
-        "environment/input.xlsx": workbook,
-        "environment/open_spreadsheet.py": native["open_spreadsheet.py"],
-        "environment/_recalculate.py": recalculate,
-        # Harbor builds a separate verifier from tests/, not environment/.
-        # Install the same native tools there; private grading files belong
-        # only to that container, never in the agent's image.
-        # Separate mode skips verifier test upload: this private image must
-        # already contain /tests. Its context is never used for the agent.
-        "tests/Dockerfile": (
-            dockerfile + "\nRUN pip install tqdm\nCOPY . /tests/\n"
-        ).encode(),
-        "tests/test.sh": b"#!/bin/bash\nset -euo pipefail\n/usr/local/bin/python /tests/_verify.py\n",
-        "tests/_verify.py": (package / "_verify.py").read_bytes(),
-        "tests/_recalculate.py": recalculate,
-        "tests/evaluation.py": native["evaluation.py"],
-        "tests/open_spreadsheet.py": native["open_spreadsheet.py"],
-        "tests/record.json": json.dumps(record, ensure_ascii=False).encode(),
-        "tests/" + private_input: workbook,
-        "tests/golden.xlsx": golden,
     }
+    build = _verified_files if verified else _original_files
+    files.update(build(category, row, workbook, golden, native, dockerfile))
     digest = hashlib.sha256()
     for name, content in sorted(files.items()):
         digest.update(name.encode() + b"\0" + hashlib.sha256(content).digest())
