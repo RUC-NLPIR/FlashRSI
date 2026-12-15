@@ -29,6 +29,8 @@ modules:
 
 多个模块可以共用一个文件。框架强制约束的是**文件边界**；文件内部的功能职责靠提示与 Worker review 约束，不是 AST 隔离或函数级权限。不接受 `文件.py::函数`。允许在已声明文件内新增或删除函数、签名、decorator；若需要新的文件路径，必须先在初始资源映射中准备好。
 
+共享方法时，分析、编辑和审核按职责分工。`agent_loop` 负责步骤调度和循环状态，`tool_use` 负责工具调用与错误处理，`observation_management` 负责单次工具结果，`context_management` 负责跨步历史保留与压缩，`task_completion_detection` 负责判断何时结束及生成最终回复。整合时要求保留调用接口，优先完成能独立运行的小改动，并留出时间检查辅助方法、调用签名及状态初始化。
+
 Claude Code 提供原生扩展资源，不开放闭源运行时源码。其四模块配置为：
 
 ```yaml
@@ -43,7 +45,7 @@ modules:
 
 示例为该分支开放 `.mcp.json`。若还需要演化本地 MCP 服务代码，应将其文件声明为 Target 资源，并把已有文件路径显式加入 `modules.tool`。服务依赖与连通性需要在 Target 实际运行的位置准备好，包括任务容器。
 
-MCP 变更增加专门的接纳检查。修改后的 `.mcp.json` 必须是包含 `mcpServers` 映射的合法 JSON。相对初始 Snapshot，新增或重新配置的服务必须在每次抽样执行中连接成功并发现工具，且在抽样任务合计轨迹中，至少有一个发现到的工具完成了非错误调用。修改其他已声明的 `modules.tool` 文件时，对当前所有已注册服务要求上述证据。删除的服务必须不再加载。分支合并后与最终提升前也检查；MCP 资源未改变时不增加此要求。
+MCP 变更增加专门的接纳检查。修改后的 `.mcp.json` 必须是包含 `mcpServers` 映射的合法 JSON。相对初始 Snapshot，新增或重新配置的服务必须在每次抽样执行中连接成功并发现工具，且在抽样任务合计轨迹中，至少有一个发现到的工具完成了非错误调用。修改其他已声明的 `modules.tool` 文件时，对当前所有已注册服务要求上述证据。删除的服务必须不再加载。初始合并和后续整合候选也在抽样时检查这些证据。若有重试，每题只使用最后一次结果。MCP 资源未改变时不增加此要求。
 
 Claude Code 从原生 SDK 记录工具发现情况，并匹配调用请求与结果，生成 `MCPStatus` 轨迹消息，不记录服务配置和凭据。缺失证据、连接待完成/失败/需要登录、未发现工具、没有成功调用都会拒收候选。其他适配器需要提供等价的 `MCPStatus` 证据；缺少证据不视为通过。检查读取真实执行轨迹，不会自行盲调工具。训练任务应实际使用相关工具，并给 `validation_samples` 足够的采样预算；抽到无关任务时，有用的修改也可能因为未获得证据而被拒收。协议层面的非错误工具返回不等于内容正确，也不证明 benchmark 分数提高。
 
@@ -72,21 +74,29 @@ flashrsi run --config examples/modular_rsi.yaml \
 2. 每个 epoch 打乱 train 并分 batch，用当前分支重复执行每批任务 `num_rollouts` 次。只有轨迹状态为 `finished` 且主指标达到 `success_threshold`，才记为成功。
 3. 按任务分组：同时出现成功和失败为 `contrastive`，全部成功为 `positive`，没有成功为 `negative`。当前失败任务可附上本分支此前访问该任务时最近保存的成功轨迹。提示分别要求同题对比、失败诊断或效率改进。
 4. Worker 输出 findings。针对同一文件的建议合并，按不同支持任务 ID 的数量排序，最多保留 `edit_budget` 个文件目标。同数时保留回复中首次出现的顺序。空 findings 列表会跳过该批编辑。
-5. 围绕选中的建议执行一次目录编辑。检查实际改动路径，编译修改后仍存在的 `.py` 文件，并拒绝空编辑。随后 review 完整 diff，包含可执行位变化；diff 超出证据预算就拒绝，不审查截断补丁。
-6. Worker 接受 diff 后，从当前 batch 随机取最多 `validation_samples` 道任务，各执行一次候选。所有返回轨迹都必须为 `finished`。仍会得到分数，但门禁不要求答案正确或均分提升。
+5. 围绕选中的建议执行一次目录编辑。检查实际改动路径，编译修改后仍存在的 `.py` 文件，并拒绝空编辑。随后审核包含可执行位变化的完整补丁。超出审核上限时记录补丁长度及上限，并拒绝该次编辑。
+6. Worker 接受 diff 后，从当前 batch 随机抽取最多 `validation_samples` 道不同任务，检查候选能否运行。正常完成和明确耗尽解题轮次都可以通过这一项，不要求答对或涨分。
 7. 通过这些检查才更新分支，否则保留前一版。已接受的模块修改写入该分支历史。完成全部 batch 和 epoch 后，保留各分支最后一个已接受版本。
 
 这里没有分数平局规则：同分候选可以前进，降分候选也可以前进。`success_threshold` 控制证据分组，不控制准入。主指标不必限定在 `[0, 1]`，阈值应按该指标的单位设置。
+
+## 审核源码与证据
+
+每次审核在独立的临时工作目录中提供两份只读源码。diff 的 `before/` 对应本次编辑的实际父版本，`after/` 对应已提交的候选。提示列出两份 Snapshot 的 ID 和相对目录。审核通过 `worker.edit` 传递工作目录，让受目录限制的文件工具也能读取源码。Worker 始终使用自己的运行版本。框架移除副本文件的写权限，返回后核对文件内容和可执行位，发现篡改时中止运行。临时目录在审核结束或异常时清理。
+
+分支审核以本模块职责和选中的 findings 为依据。首次合并审核依据各模块历史和文件范围，检查共享改动能否兼容，此时尚无合并后的执行证据。之后每批整合审核使用模块历史、整合目标和编辑时的同一份父版本批次对比证据。历史和对比证据分别受 `max_evidence_chars` 限制，无需额外调用分析模型。
+
+对改动的 Python 文件，框架比较父版与候选中形如 `self.method()` 的调用。若候选新增了在本类中找不到对应方法的调用，或删除方法后仍有调用，审核者会收到待核实名单。继承和可调用的实例属性也可能出现在名单中，因此名单本身不会触发拒绝。该检查只覆盖模块顶层类中的直接调用，无法证明所有路径都可运行。
 
 ## 集成与最终选择
 
 独立分支演化结束后，Worker 编辑一个全新的 seed checkout，同时读取各模块最终分支的临时 checkout 和已接受修改历史。共享文件中的改动通过普通文件编辑集成；框架不切片拼接函数，也不会机械地用一个分支覆盖另一个分支。参考目录在提交前移除。
 
-初始集成编辑执行相同的文件范围、编译和 diff review 门禁。若被拒，则以 seed 作为合并版本。随后在**完整 train** 上执行合并版本；通过则将它设为回退版本，否则回退版本为 seed。
+初始合并沿用文件范围、编译和 diff review 检查。只有通过审核且不同于 seed 的合并版，才从 train 随机抽取最多 `validation_samples` 道题做一次执行检查。若未产生这样的候选，直接从 seed 继续，不额外验收 seed。
 
-集成改进仍从合并版本出发，即使刚才的全量执行检查失败，也允许独立 Worker 尝试修复。此阶段运行 `integration_epochs` 轮对比式 batch 评估，每批直接请求集成编辑，不单独调用 findings 分析。可改范围为所有模块声明文件的并集，每次仍可读取原始分支 checkout，并经过 diff review 和抽样执行检查。
+即使初始合并版未通过抽样，独立 Worker 仍有机会修复。整合阶段按 `integration_epochs` 遍历 train，在每批收集对比证据并直接请求编辑，不单独分析 findings。Worker 可以读取原始分支 checkout，改动范围为各模块声明文件的并集。每个新版本都要通过审核和当前 batch 的抽样检查。
 
-最后的改进版本必须通过一次全量 train 执行检查；失败则返回回退版本。若初始合并版已执行失败、后续又始终没有改变，则直接回退，不重复最终检查。这是固定的回退顺序，不比较 train/dev 分数，也不从所有集成中间版本中挑最高分。该回退机制不会额外保证 seed 一定可执行。
+最终选择最近一次通过检查的整合版本。若没有后续改进通过检查，保留通过抽样的初始合并版，否则回退到 seed。合并后和最终选版时均不做全量 train 验收。整合阶段遍历 train 仅用于演化，不按 train 或 dev 分数选优。
 
 ## 证据、回复格式与失败处理
 
@@ -94,7 +104,13 @@ findings 必须是 JSON 数组。每项严格包含 `target`、`task_ids`、`rat
 
 完整对比轨迹保留在实验记录与分支记忆中。提示证据过长时，保留每题的分组、计数、每种已有正负类别的一个近期样本，以及历史成功，再缩短文本字段。连这些结构都容纳不了则报错。普通历史与 findings 使用共享字符上限。集成阶段接收各模块历史，不把集成编辑追加到这些模块历史里。
 
-文件/语法错误、超预算 diff 会拒绝编辑，合法 review 返回 `accept: false` 也会拒绝。Worker 失败向外传播。对比评估将 `ValueError`、`TypeError`、`KeyError`、`AttributeError` 记录为整批失败证据，不声称已知出错的是哪道题；执行门禁将相同异常视为失败，其他异常仍可能向外传播。被拒 batch 编辑没有立即重试循环，但后续 batch 仍可诊断并再次编辑。
+文件或语法错误、超预算 diff、审核拒绝都会终止本次编辑。Worker 自身的执行失败向外传播。对比评估将常见的代码和协议异常（如 `NameError`、`ImportError`、`KeyError`）记作整批失败证据，不推断具体出错题目。后续 batch 可以再次编辑。
+
+抽样检查按每道题的实际终止原因处理。
+
+- `finished` 或明确的轮次耗尽信号（如宿主返回的 `TURN_LIMIT_EXCEEDED`）通过执行检查。轮次耗尽仍保留原始 `error` 状态和评分，在对比证据中归为失败。仅有 `MAX_ITERATIONS_REACHED` 或错误栈引用轮次上限不足以通过。
+- 代码、协议、未识别的轨迹错误，以及缺少必需的 MCP 证据都会拒绝候选。未捕获的异常仍会向外传播。
+- 若仅剩可识别的超时、限流或环境故障，只重试受影响的原题一次。整批抛出 `TimeoutError` 或 `ConnectionError` 且没有逐题结果时，重试该批待检查任务。仍无法确认时记为 `inconclusive`，不接纳该候选。
 
 ## 参数与成本
 
@@ -107,24 +123,25 @@ findings 必须是 JSON 数组。每项严格包含 `target`、`task_ids`、`rat
 | `batch_size` | `10` | 每批 train 任务数；整数，至少 1。 |
 | `num_rollouts` | `3` | 每题用于对比证据的重复执行次数；整数，至少 2。 |
 | `integration_epochs` | `1` | 合并 harness 的后续改进 epoch 数；整数，至少 1。 |
-| `validation_samples` | `2` | 每个候选从当前 batch 抽取的不同执行检查任务数；整数，至少 1，不超过该批大小。 |
+| `validation_samples` | `2` | 每次抽样检查的题数上限，为正整数。初始合并从 train 抽取，分支和整合改进从当前 batch 抽取，均不重复且不超过可用题数。 |
 | `edit_budget` | `1` | 合并 findings 后优先处理的文件目标数上限；整数，至少 1。不是编辑尝试次数，也不是模块内实际改动文件数的硬限制。 |
 | `success_threshold` | `1.0` | 对比证据中判为成功的主指标阈值。 |
 | `seed` | `42` | train 打乱和执行检查采样的整数随机种子，不控制模型采样。 |
-| `max_evidence_chars` | `60000` | 每个证据块的字符上限；整数，至少 1。完整 diff review 必须能放下。 |
+| `max_evidence_chars` | `60000` | 各证据块的字符上限，包括轨迹、历史和诊断结果。取正整数。 |
+| `max_review_diff_chars` | `null` | 分支和整合审核中完整补丁经 JSON 编码后的字符上限。取正整数，未设置时沿用 `max_evidence_chars`。单独调整此项不影响其他证据块或模型输出上限。 |
 
-设模块数 M 为 5 或 3，train 大小为 N，B = `ceil(N / batch_size)`，E = `num_epochs`，I = `integration_epochs`，R = `num_rollouts`，V = `min(validation_samples, batch_size)`。
+设模块数 M 为 3、4 或 5，train 大小为 N，B = `ceil(N / batch_size)`，E = `num_epochs`，I = `integration_epochs`，R = `num_rollouts`，V = `min(validation_samples, batch_size)`。
 
 | 工作 | Target 任务执行数 / Worker 调用数 |
 | --- | --- |
 | 全部分支和集成的对比评估 | 完成运行时执行 `(M * E + I) * N * R` 次 Target 任务 |
-| 候选抽样执行检查 | 最多额外 `(M * E + I) * B * V` 次 Target 任务 |
-| 初始合并版和最终版的全量检查 | 最多额外 `2 * N` 次 Target 任务 |
+| 分支及整合改进的抽样检查 | 重试前最多额外 `(M * E + I) * B * V` 次 Target 任务 |
+| 初始合并与最终选版 | 初始合并重试前最多额外 `min(N, validation_samples)` 次 Target 任务，最终选版为 0 次 |
 | 独立模块的每个 batch | 一次分析；最多一次编辑和一次 review |
 | 初始合并 | 一次编辑，文件检查通过后再做一次 review |
 | 集成改进的每个 batch | 最多一次编辑和一次 review，不单独分析 |
 
-最后一批可能少于 V 道任务。空 findings 和被拒编辑会减少执行门禁与 review 次数。最终 test、原生模型/工具轮次、后端重试及环境准备另计。`edit_budget` 只截取优先 findings，增加它不会让每批执行多次编辑尝试。
+最后一批可能少于 V 道任务。每次抽样的每道题最多因基础设施故障额外执行一次。空 findings 和被拒编辑会减少执行门禁与 review 次数。最终 test、原生模型/工具轮次、后端重试及环境准备另计。`edit_budget` 只截取优先 findings，增加它不会让每批执行多次编辑尝试。
 
 ## 演化数据
 
@@ -136,7 +153,7 @@ TerminalBench 与 SWEBench 可选配置 `benchmark.evolution_data_path` 和 `evo
 
 ## 查看实验记录
 
-`contrast` 保留每次重复评估，`contrast_groups` 保存任务分组，`contrast_error` 保存整批协议失败。`review` 记录模型的接受与理由，`gate` 记录执行是否完成或捕获的错误。决策标明所属模块及编辑被接受或拒绝；review 接受不代表后续执行门禁已经通过。
+`contrast` 保留每次重复评估，`contrast_groups` 保存任务分组，`contrast_error` 保存整批协议失败。`review` 记录 `parent_id`、`candidate_id`、`self_calls_to_verify`、审核结论和理由。`execution_gate` 保存抽样执行轨迹。`gate` 记录每次尝试的题目 ID、逐题结果或整批异常，以及 `passed`、`failed` 或 `inconclusive` 的最终结论。
 
 最终 `promote` 记录选中候选，以及模块名到最终分支 Snapshot ID 的 `modules` 映射。选中的集成 Snapshot 可能与任何单独模块分支都不同。临时参考目录不进入候选资源。
 
@@ -144,7 +161,7 @@ TerminalBench 与 SWEBench 可选配置 `benchmark.evolution_data_path` 和 `evo
 
 [实现](../flashrsi/algorithms/modular_rsi/__init__.py)固定引用 [IQuestLab/ModularRSI](https://github.com/IQuestLab/ModularRSI/tree/b5c72c36b0d08ff93f00ee202a8fbdebe849dfb9) commit `b5c72c36b0d08ff93f00ee202a8fbdebe849dfb9`，参考 `src/harbor/agents/terminus_2_modular/self_evo/`。本地代码与提示围绕 FlashRSI 接口独立编写。
 
-- 原生 harness 文件替代上游可发现函数库及按任务组合的运行时 Function Composer，未提供函数级权限、discovery-contract 强制检查或 self-attribute audit。
+- 原生 harness 文件替代上游可发现函数库及按任务组合的运行时 Function Composer。没有函数级权限、discovery-contract 强制检查或完整的 self-attribute audit。
 - 扩展模式演化 prompt、skill、hook 和可选的 MCP 工具注册资源，Claude Code 管理自身的原生执行循环。
 - 分支顺序执行。集成通过 Worker 文件编辑和 review 完成，包括共享文件冲突处理及可选的冗余函数删除，没有独立 Function Merge 阶段。
 - 默认允许同源 train/dev/test 划分，不强制采用上游独立演化池；可显式配置外部数据。

@@ -114,6 +114,10 @@ def module_name(prompt):
     )
 
 
+def review_sources(prompt):
+    return json.loads(prompt.split("Read-only source trees: ", 1)[1].split("\n", 1)[0])
+
+
 def script(prompt, directory):
     if prompt.startswith("[ModularRSI: analyze]"):
         return Trajectory(
@@ -203,7 +207,7 @@ def test_independent_branches_merge_shared_file_and_keep_native_snapshot(
 
 
 def test_current_module_checkouts_evolve_without_switching_worker(tmp_path):
-    edited = []
+    edited, reviewed = [], []
 
     def edit(prompt, directory):
         if (
@@ -221,6 +225,27 @@ def test_current_module_checkouts_evolve_without_switching_worker(tmp_path):
                 newline="\n",
             )
             return Trajectory(output="Improved the current module checkout.")
+        if (
+            prompt.startswith("[ModularRSI: review]")
+            and module_name(prompt) == "agent_loop"
+        ):
+            sources = review_sources(prompt)
+            assert "Findings: " in prompt and "Recurring defect" in prompt
+            assert "read-only request" in algo.worker.config["_worker_system_prompt"]
+            assert (
+                algo.worker.files_dir.joinpath("code/main.py").read_bytes()
+                == seed.files["code/main.py"].content
+            )
+            for role, value in (
+                ("parent", len(edited) - 1),
+                ("candidate", len(edited)),
+            ):
+                tree = directory / sources[role]["directory"]
+                path = tree / "code/main.py"
+                assert not path.stat().st_mode & 0o222
+                assert f"def f0():\n    return {value}" in path.read_text()
+                assert (tree / "assets/binary").read_bytes() == b"\x00\xff"
+            reviewed.append(sources)
         return script(prompt, directory)
 
     algo = setup(tmp_path, edit, num_epochs=2)
@@ -235,6 +260,65 @@ def test_current_module_checkouts_evolve_without_switching_worker(tmp_path):
     assert "def f0():\n    return 0" in edited[0]
     assert "def f0():\n    return 1" in edited[1]
     assert b"def f0():\n    return 2" in final.files["code/main.py"].content
+    first, second = reviewed
+    assert first["parent"]["id"] == seed.id
+    assert second["parent"]["id"] == first["candidate"]["id"] != seed.id
+    assert second["candidate"]["id"] != second["parent"]["id"]
+
+
+@pytest.mark.parametrize("role", ["parent", "candidate"])
+def test_review_cannot_replace_source_files(tmp_path, role):
+    workspaces = []
+
+    def tamper(prompt, directory):
+        if prompt.startswith("[ModularRSI: review]"):
+            workspaces.append(directory)
+            path = (
+                directory / review_sources(prompt)[role]["directory"] / "code/main.py"
+            )
+            path.chmod(0o644)
+            path.write_bytes(b"# altered during review\n")
+        return script(prompt, directory)
+
+    algo = setup(tmp_path, tamper)
+    seed, worker_seed = algo.target.snapshot, algo.worker.snapshot
+    with pytest.raises(ValueError, match="modified read-only sources"):
+        asyncio.run(algo.evolve())
+    assert algo.target.snapshot == seed and algo.worker.snapshot == worker_seed
+    assert len(workspaces) == 1 and not workspaces[0].exists()
+
+
+def test_review_flags_new_unresolved_calls_without_vetoing_inherited_methods(tmp_path):
+    def edit(prompt, directory):
+        if prompt.startswith("[ModularRSI: review]"):
+            calls = prompt.split(
+                "New self calls without a matching method in the same class: "
+            )[1]
+            assert json.loads(calls.split("\n", 1)[0]) == [
+                {"path": "code/main.py", "calls": ["Loop.finish", "Loop.sync_state"]}
+            ]
+            return script(prompt, directory)
+        path = directory / "code/main.py"
+        path.write_bytes(
+            path.read_bytes().replace(
+                b"self.step()", b"self.step(); self.sync_state(); self.finish()"
+            )
+        )
+        return Trajectory(output="Changed completion.")
+
+    algo = setup(tmp_path, edit)
+    source = """class Base:
+    def finish(self): pass
+    def step(self): pass
+
+class Loop(Base):
+    async def run(self):
+        self.step()
+        await self.local()
+    async def local(self): pass
+"""
+    parent = algo._candidate(algo.target.snapshot, {"code/main.py": source})
+    assert asyncio.run(algo._edit(parent, "integration", "edit")) is not None
 
 
 def test_worker_can_use_a_different_harness_without_target_updates(
@@ -283,13 +367,56 @@ def test_generated_merge_passes_file_and_review_gates(tmp_path, problem):
     algo = setup(tmp_path, edit)
     seed = algo.target.snapshot
     assert asyncio.run(algo.evolve()) == seed
+    # Declining the edit must not trigger a separate execution gate on the seed.
+    assert sum(sid == seed.id for sid, _ in algo.target.calls) == 6 * 3 * 2
+
+
+def test_review_diff_has_its_own_limit_and_is_never_truncated(tmp_path, monkeypatch):
+    reviews = []
+    decisions = []
+    addition = "# " + "变更" * 83000 + " end\n"
+
+    def edit(prompt, directory):
+        if not prompt.startswith("[ModularRSI: review]"):
+            path = directory / "code/main.py"
+            path.write_bytes(path.read_bytes() + addition.encode())
+            return Trajectory(output="Updated.")
+        reviews.append(prompt)
+        return script(prompt, directory)
+
+    algo = setup(tmp_path, edit)
+    monkeypatch.setattr(algo, "_record", lambda label, row: decisions.append(row))
+    seed = algo.target.snapshot
+    assert asyncio.run(algo._edit(seed, "integration", "edit")) is None
+    size = decisions[-1]["diff_chars"]
+    assert 200000 > size > decisions[-1]["limit_chars"] == 60000
+    assert not reviews
+
+    algo.config.max_review_diff_chars = size - 1
+    assert asyncio.run(algo._edit(seed, "integration", "edit")) is None
+    assert decisions[-1]["limit_chars"] == size - 1
+    assert not reviews
+
+    algo.config.max_review_diff_chars = size
+    assert asyncio.run(algo._edit(seed, "integration", "edit")) is not None
+    (review,) = reviews
+    diff = review.split("Proposed source changes: ")[1].split("\n", 1)[0]
+    assert len(diff) == size
+    assert json.loads(diff)[0]["diff"].endswith("+" + addition)
+    assert algo._evidence([{"history": addition}]).endswith("…")
+    algo.config.max_review_diff_chars = 200000
+    assert asyncio.run(algo._edit(seed, "integration", "edit")) is not None
+    assert diff in reviews[-1]
+    assert algo.config.max_evidence_chars == 60000
 
 
 @pytest.mark.parametrize("accepted", [True, False])
 def test_review_prompt_examples_obey_native_gate(tmp_path, accepted):
     from flashrsi.algorithms.modular_rsi._prompts import REVIEW
 
-    prompt = REVIEW.format(module=MODULES[0], findings="[]", changes="[]")
+    prompt = REVIEW.format(
+        module=MODULES[0], sources="{}", context="Review", changes="[]"
+    )
     examples = [
         json.loads(line) for line in prompt.splitlines() if line.startswith('{"accept"')
     ]
@@ -408,11 +535,40 @@ def test_integration_can_repair_a_broken_combination_with_independent_worker(tmp
     seed = algo.target.snapshot
     final = asyncio.run(algo.evolve())
     assert final.files["code/main.py"].content.count(b"return 1") == 5
-    assert [
-        (p, sid)
+    (integration,) = [
+        p
         for p, sid in algo.worker.seen
-        if p.startswith("[ModularRSI: integrate]")
-    ][0][1] == seed.id
+        if p.startswith("[ModularRSI: integrate]") and sid == seed.id
+    ]
+    merge, repair = [
+        p
+        for p, sid in algo.worker.seen
+        if p.startswith("[ModularRSI: review]")
+        and module_name(p) == "integration"
+        and sid == seed.id
+    ]
+    assert "Initial merge" in merge and "Integration refinement" in repair
+    assert review_sources(merge)["parent"]["id"] == seed.id
+    assert (
+        review_sources(merge)["candidate"]["id"]
+        == review_sources(repair)["parent"]["id"]
+    )
+    assert review_sources(repair)["candidate"]["id"] == final.id
+    for prompt in (merge, repair):
+        assert (
+            "Findings:" not in prompt and "Module reference directories" not in prompt
+        )
+        history = json.loads(
+            prompt.split("Module evolution histories: ")[1].split("\n", 1)[0]
+        )
+        assert [h["module"] for h in history] == list(MODULES)
+        assert all(h["changes"] for h in history)
+    label = "Contrastive evidence from the COMBINED harness: "
+    assert label not in merge
+    evidence = repair.split(label)[1].split("\n", 1)[0]
+    assert evidence == integration.split(label)[1].split("\n", 1)[0]
+    assert {row["task_id"] for row in json.loads(evidence)} == {"e0", "e1", "e2"}
+    assert "execution protocol broken" in evidence
 
 
 def test_historical_success_pairs_with_current_negative_evidence(tmp_path):
@@ -488,6 +644,8 @@ def test_worker_failure_restores_version_and_cleans_checkouts(tmp_path):
         ("num_epochs", True),
         ("integration_epochs", 0),
         ("validation_samples", -1),
+        ("max_review_diff_chars", 0),
+        ("max_review_diff_chars", True),
     ],
 )
 def test_parameter_validation(tmp_path, field, value):
@@ -585,7 +743,10 @@ def test_example_files_resolve_against_native_miniagent():
     assert len(algo.config.modules) == 5
 
 
-def test_claude_extension_branches_edit_merge_and_freeze(tmp_path, monkeypatch):
+@pytest.mark.parametrize("include_tool", [False, True])
+def test_claude_extension_branches_edit_merge_and_freeze(
+    tmp_path, monkeypatch, include_tool
+):
     from pathlib import Path
 
     from flashrsi._launch import _load
@@ -595,14 +756,37 @@ def test_claude_extension_branches_edit_merge_and_freeze(tmp_path, monkeypatch):
         Path(__file__).parent.parent / "examples/modular_rsi_claude_code.yaml"
     )
     config.algorithm.batch_size = 3
+    if not include_tool:
+        del config.algorithm.modules["tool"]
     target = ClaudeCode(config.agent)
     modules = config.algorithm.modules
     seed = target.snapshot
-    branch_inputs, evaluated = {}, []
+    branch_inputs, evaluated, mcp_configs = {}, [], []
+    registration = {
+        "mcpServers": {
+            "fixture": {"type": "http", "url": "https://fixture.invalid/mcp"}
+        }
+    }
 
     async def run(prompt, working_dir=None):
         evaluated.append(target.snapshot.id)
-        return Trajectory(output="1")
+        mcp_configs.append(json.loads((target.files_dir / ".mcp.json").read_text()))
+        return Trajectory(
+            output="1",
+            messages=(
+                {
+                    "type": "MCPStatus",
+                    "servers": [
+                        {"name": name, "status": "connected", "tools": ["fixture_tool"]}
+                        for name in mcp_configs[-1]["mcpServers"]
+                    ],
+                    "successful_calls": [
+                        f"mcp__{name}__fixture_tool"
+                        for name in mcp_configs[-1]["mcpServers"]
+                    ],
+                },
+            ),
+        )
 
     # Exercise real Claude resource snapshots without making SDK/model calls.
     monkeypatch.setattr(target, "_run", run)
@@ -649,6 +833,8 @@ def test_claude_extension_branches_edit_merge_and_freeze(tmp_path, monkeypatch):
                         }
                     )
                 )
+            elif module == "tool":
+                path.write_text(json.dumps(registration))
             else:
                 path.write_text(path.read_text() + "\nCheck completion evidence.\n")
             return Trajectory(output="Updated one extension.")
@@ -662,7 +848,7 @@ def test_claude_extension_branches_edit_merge_and_freeze(tmp_path, monkeypatch):
                     (directory / path).write_bytes(
                         (directory / sources[module] / path).read_bytes()
                     )
-            return Trajectory(output="Integrated the three extension branches.")
+            return Trajectory(output="Integrated the extension branches.")
         if prompt.startswith("[ModularRSI: review]"):
             return Trajectory(output='{"accept": true, "reason": "Reusable"}')
         return Trajectory(output="No further changes.")
@@ -674,7 +860,13 @@ def test_claude_extension_branches_edit_merge_and_freeze(tmp_path, monkeypatch):
     )
     final = asyncio.run(algo.evolve())
     paths = {path for files in modules.values() for path in files}
-    assert set(branch_inputs) == {"prompt", "skill", "hook"}
+    assert set(branch_inputs) == set(modules)
+    if include_tool:
+        assert final.files[".mcp.json"].component == "tool"
+        assert json.loads(final.files[".mcp.json"].content) == registration
+        assert mcp_configs[-1] == registration
+    else:
+        assert all(value == {"mcpServers": {}} for value in mcp_configs)
     for files in branch_inputs.values():
         assert files == {path: seed.files[path].content for path in paths}
     assert set(seed.changed_paths(final)) == paths
@@ -689,7 +881,7 @@ def test_claude_extension_branches_edit_merge_and_freeze(tmp_path, monkeypatch):
     [{}, {"prompt": ["code/main.py"]}, {"integration": ["code/main.py"]}],
 )
 def test_requires_complete_runtime_or_extension_module_set(tmp_path, modules):
-    with pytest.raises(ValueError, match="five runtime modules.*three extension"):
+    with pytest.raises(ValueError, match="five runtime modules.*extension modules"):
         setup(tmp_path, script, modules=modules)
 
 
@@ -724,7 +916,9 @@ def test_malformed_candidate_output_fails_execution_gate(tmp_path, monkeypatch):
     )
 
 
-@pytest.mark.parametrize("error", [ValueError, TypeError, KeyError, AttributeError])
+@pytest.mark.parametrize(
+    "error", [ValueError, TypeError, KeyError, AttributeError, NameError]
+)
 @pytest.mark.parametrize("repair", [True, False])
 def test_integration_protocol_errors_reach_independent_worker(
     tmp_path, monkeypatch, error, repair
@@ -764,6 +958,11 @@ def test_integration_protocol_errors_reach_independent_worker(
     assert "batch evaluation; failing task unknown" in integrations[0][0]
     assert algo.worker.snapshot == worker_seed
     if repair:
+        last_review = [
+            p for p, _ in algo.worker.seen if p.startswith("[ModularRSI: review]")
+        ][-1]
+        assert "missing stop_reason" in last_review
+        assert "batch evaluation; failing task unknown" in last_review
         assert final.files["code/main.py"].content.count(b"return 1") == 5
         assert b"MALFORMED" not in final.files["code/main.py"].content
     else:
@@ -883,13 +1082,16 @@ def test_module_runtime_error_does_not_disable_independent_worker(
     assert b"def f0():\n    return 3" in final.files["code/main.py"].content
 
 
-def test_failed_integration_keeps_fully_validated_merge(tmp_path, monkeypatch):
+@pytest.mark.parametrize("repair_passes", [True, False])
+def test_merge_and_refinement_only_use_sampled_checks(
+    tmp_path, monkeypatch, repair_passes
+):
     def edit(prompt, directory):
         result = script(prompt, directory)
         if prompt.startswith("[ModularRSI: integrate]"):
             path = directory / "code/main.py"
             path.write_text(
-                path.read_text().replace("return 1", "return 1 # PARTIAL_BREAK", 1),
+                path.read_text().replace("return 1", "return 1 # REFINEMENT", 1),
                 newline="\n",
             )
         return result
@@ -900,11 +1102,11 @@ def test_failed_integration_keeps_fully_validated_merge(tmp_path, monkeypatch):
     async def broken(prompt, working_dir=None):
         result = await run(prompt, working_dir)
         if (
-            prompt == "e2"
-            and b"PARTIAL_BREAK"
+            not repair_passes
+            and b"REFINEMENT"
             in algo.target.files_dir.joinpath("code/main.py").read_bytes()
         ):
-            return replace(result, status="error", error_message="e2 runtime failure")
+            return replace(result, status="error", error_message="missing helper")
         return result
 
     monkeypatch.setattr(algo.target, "_run", broken)
@@ -919,14 +1121,17 @@ def test_failed_integration_keeps_fully_validated_merge(tmp_path, monkeypatch):
 
     monkeypatch.setattr(algo, "_execution_gate", observe)
     final = asyncio.run(algo.evolve())
-    # The integration edit passes its sample, then fails on the unsampled e2.
-    assert gates[-3:] == [
-        ("integration", ("e0", "e1", "e2"), True),
-        ("integration", ("e0", "e1"), True),
-        ("final", ("e0", "e1", "e2"), False),
+    assert [module for module, _, _ in gates] == [
+        *MODULES,
+        "integration",
+        "integration",
     ]
+    assert all(len(set(tasks)) == len(tasks) == 2 for _, tasks, _ in gates)
+    assert [passed for _, _, passed in gates[-2:]] == [True, repair_passes]
+    # Six contrast epochs still cover train twice. There is no final train run.
+    assert len(algo.target.calls) == 6 * 3 * 2 + 7 * 2
     assert final.files["code/main.py"].content.count(b"return 1") == 5
-    assert b"PARTIAL_BREAK" not in final.files["code/main.py"].content
+    assert (b"REFINEMENT" in final.files["code/main.py"].content) is repair_passes
 
 
 @pytest.mark.parametrize("task_count", [1, 3])
