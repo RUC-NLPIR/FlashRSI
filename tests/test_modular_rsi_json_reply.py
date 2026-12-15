@@ -42,7 +42,13 @@ def test_json_reply_does_not_repair_invalid_json(reply):
 
 
 def test_analysis_prompt_example_obeys_real_findings_protocol():
-    prompt = ANALYZE.format(module="tool_use", files="[]", evidence="[]", history="[]")
+    prompt = ANALYZE.format(
+        module="tool_use",
+        responsibility="Dispatch tools",
+        files="[]",
+        evidence="[]",
+        history="[]",
+    )
     instructions = prompt.split("Return JSON only:", 1)[1]
     start = re.search(r"(?m)^[\[{]", instructions)
     assert start is not None

@@ -27,8 +27,9 @@ Use explicitly supplied resources as evidence when needed. Do not start editing
 files or search for a checkout to implement a change on your own.
 """
 
-_EDIT = """This is an edit operation: implement the requested focused change in
-the supplied working directory. Inspect the relevant code and preserve unrelated
+_EDIT = """Work only in the supplied working directory. For a read-only request,
+inspect the supplied evidence without writing files and return the requested reply.
+For edits, implement the requested focused change and preserve unrelated
 changes. Use lightweight local syntax or synthetic checks when useful and within
 budget; do not build a broad test suite unless requested. Return the requested
 account of your edits and validation, including limitations or failures.

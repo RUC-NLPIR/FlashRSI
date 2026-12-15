@@ -9,6 +9,7 @@ upstream's discoverable function library and task-aware runtime composer.
 
 from __future__ import annotations
 
+import ast
 import json
 import random
 from collections.abc import Mapping
@@ -17,7 +18,7 @@ from difflib import unified_diff
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from flashrsi.algorithms.modular_rsi import _mcp
+from flashrsi.algorithms.modular_rsi import _execution, _mcp
 from flashrsi.algorithms.modular_rsi import _prompts as prompts
 from flashrsi.core import Algorithm, Snapshot
 from flashrsi.core.snapshot import discard_runtime_files
@@ -41,6 +42,35 @@ def _json_reply(reply):
     return json.loads(text)
 
 
+def _nonlocal_self_calls(source):
+    """Find calls a reviewer should trace to a base class or instance attribute."""
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        # A seed may need repair. Changed Python files already passed compile().
+        return set()
+    calls = set()
+    for cls in tree.body:
+        if not isinstance(cls, ast.ClassDef):
+            continue
+        methods = {
+            node.name: node
+            for node in cls.body
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+        }
+        for method in methods.values():
+            for node in ast.walk(method):
+                if (
+                    isinstance(node, ast.Call)
+                    and isinstance(node.func, ast.Attribute)
+                    and isinstance(node.func.value, ast.Name)
+                    and node.func.value.id == "self"
+                    and node.func.attr not in methods
+                ):
+                    calls.add(f"{cls.name}.{node.func.attr}")
+    return calls
+
+
 class ModularRSI(Algorithm):
     """Contrast repeated executions; evolve isolated module branches from one seed.
 
@@ -62,6 +92,7 @@ class ModularRSI(Algorithm):
         "success_threshold": 1.0,
         "seed": 42,
         "max_evidence_chars": 60000,
+        "max_review_diff_chars": None,
     }
     _ranges = {
         "num_epochs": (int, 1),
@@ -73,6 +104,7 @@ class ModularRSI(Algorithm):
         "success_threshold": float,
         "seed": int,
         "max_evidence_chars": (int, 1),
+        "max_review_diff_chars": (int | None, 1),
     }
 
     async def evolve(self) -> Snapshot:
@@ -85,32 +117,30 @@ class ModularRSI(Algorithm):
             )
 
         history = [{"module": m, "changes": h} for m, h in histories.items()]
+        merge_context = {
+            "files": json.dumps(dict(self.config.modules)),
+            "history": self._evidence(history),
+        }
         combined = (
             await self._edit(
                 seed,
                 "integration",
-                prompts.MERGE.format(
-                    files=json.dumps(dict(self.config.modules)),
-                    history=self._evidence(history),
-                ),
+                prompts.MERGE.format(**merge_context),
+                review_context=prompts.MERGE_REVIEW.format(**merge_context),
                 branches=branches,
-                findings=history,
             )
             or seed
         )
-        # Combining independently valid changes may break their interfaces.
-        # Diagnose even a failed merge before choosing a runnable version.
-        validated = await self._execution_gate(
-            combined, self.benchmark.train, "integration"
+        # A failed merge can still supply evidence for a repair. Only a new
+        # version needs a sample, and each refinement has already passed its own.
+        validated = combined == seed or await self._execution_gate(
+            combined, self._sample(self.benchmark.train, rng), "integration"
         )
-        fallback = combined if validated else seed
         current, _ = await self._evolve_branch(
             combined, "integration", rng, history=history, branches=branches
         )
-        if (not validated and current == combined) or not await self._execution_gate(
-            current, self.benchmark.train, "final"
-        ):
-            current = fallback
+        if not validated and current == combined:
+            current = seed
         return self._promote(
             seed, current, modules={m: s.id for m, s in branches.items()}
         )
@@ -139,19 +169,26 @@ class ModularRSI(Algorithm):
                     "evidence": self._contrast_evidence(evidence),
                     "history": self._evidence(history),
                 }
-                findings = []
                 if integration:
                     prompt = prompts.INTEGRATE.format(**context)
+                    review_context = prompts.INTEGRATION_REVIEW.format(**context)
                 else:
+                    context["responsibility"] = prompts.RESPONSIBILITIES[module]
                     reply = await self.worker.ask(prompts.ANALYZE.format(**context))
                     findings = self._findings(reply, module, batch)
                     if not findings:
                         continue
-                    prompt = prompts.EDIT.format(
-                        **context, findings=self._evidence(findings)
-                    )
+                    context["findings"] = self._evidence(findings)
+                    prompt = prompts.EDIT.format(**context)
+                    review_context = prompts.BRANCH_REVIEW.format(**context)
                 candidate = await self._propose(
-                    current, module, prompt, batch, findings, rng, branches=branches
+                    current,
+                    module,
+                    prompt,
+                    batch,
+                    review_context,
+                    rng,
+                    branches=branches,
                 )
                 if candidate is not None:
                     if not integration:
@@ -178,7 +215,7 @@ class ModularRSI(Algorithm):
         for _ in range(self.config.num_rollouts):
             try:
                 results = await self._evaluate(snapshot, tasks, label="contrast")
-            except (ValueError, TypeError, KeyError, AttributeError) as error:
+            except _execution.PROGRAM_ERRORS as error:
                 # No graded trajectories exist, so the failing task is unknown.
                 # Keep the batch-level error as evidence rather than aborting
                 # before the Worker can repair a broken combination.
@@ -326,7 +363,7 @@ class ModularRSI(Algorithm):
             : self.config.edit_budget
         ]
 
-    async def _edit(self, parent, module, prompt, *, findings=(), branches=None):
+    async def _edit(self, parent, module, prompt, *, review_context="", branches=None):
         """Edit and review a checkout; reference versions disappear before commit."""
         working = self._run_dir / "working" if self._run_dir else None
         with parent.check_out(working_dir=working) as directory:
@@ -379,8 +416,13 @@ class ModularRSI(Algorithm):
                     },
                 )
                 return None
+        return await self._review(parent, candidate, module, review_context)
+
+    async def _review(self, parent, candidate, module, context):
+        """Review the committed proposal against its exact parent, before execution."""
         changes = []
-        for path in parent.changed_paths(candidate):
+        changed = parent.changed_paths(candidate)
+        for path in changed:
             before, after = parent.files.get(path), candidate.files.get(path)
             sources = [
                 entry.content.decode("utf-8", errors="replace").splitlines(
@@ -404,26 +446,64 @@ class ModularRSI(Algorithm):
                     "after_executable": after.executable if after else None,
                 }
             )
-        # A review of an incomplete patch is not a validation gate. Differences
-        # usually fit even when whole harness files exceed the prompt budget.
-        if len(self._evidence(changes)) > self.config.max_evidence_chars:
+        # A merged patch can be much larger than a single branch change.
+        # Serialize it once, in full, without expanding trajectory prompts.
+        diff = json.dumps(changes, ensure_ascii=False, sort_keys=True)
+        limit = self.config.max_review_diff_chars or self.config.max_evidence_chars
+        if len(diff) > limit:
             self._record(
                 "decision",
                 {
                     "kind": "decline",
                     "module": module,
+                    "parent_id": parent.id,
                     "candidate_id": candidate.id,
                     "problem": "diff exceeds review evidence budget",
+                    "diff_chars": len(diff),
+                    "limit_chars": limit,
                 },
             )
             return None
-        reply = await self.worker.ask(
-            prompts.REVIEW.format(
-                module=module,
-                findings=self._evidence(findings),
-                changes=self._evidence(changes),
+        # Compilation cannot detect a call to a helper lost during integration.
+        # Inheritance and callable attributes make this evidence, not a veto.
+        checks = []
+        for path in changed:
+            if path.endswith(".py") and path in candidate.files:
+                calls = _nonlocal_self_calls(candidate.files[path].content)
+                if path in parent.files:
+                    calls -= _nonlocal_self_calls(parent.files[path].content)
+                if calls:
+                    checks.append({"path": path, "calls": sorted(calls)})
+        if checks:
+            context += prompts.CHECK_CALLS.format(checks=self._evidence(checks))
+        # File tools can be confined to the Worker's task directory. Give them
+        # disposable copies there, without activating either version as Worker.
+        working = self._run_dir / "working" if self._run_dir else None
+        with (
+            TemporaryDirectory(prefix="review-", dir=working) as temporary,
+            parent.check_out(working_dir=Path(temporary)) as before,
+            candidate.check_out(working_dir=Path(temporary)) as after,
+        ):
+            sources = {
+                "parent": {"id": parent.id, "directory": before.name},
+                "candidate": {"id": candidate.id, "directory": after.name},
+            }
+            for tree, snapshot in ((before, parent), (after, candidate)):
+                for path, entry in snapshot.files.items():
+                    (tree / path).chmod(0o555 if entry.executable else 0o444)
+            reply = await self.worker.edit(
+                Path(temporary),
+                prompts.REVIEW.format(
+                    module=module,
+                    sources=json.dumps(sources),
+                    context=context,
+                    changes=diff,
+                ),
             )
-        )
+            # Tools may replace a read-only file or run with elevated privileges.
+            for tree, snapshot in ((before, parent), (after, candidate)):
+                if snapshot.commit(tree).files != snapshot.files:
+                    raise ValueError("ModularRSI reviewer modified read-only sources")
         verdict = _json_reply(reply)
         if (
             not isinstance(verdict, dict)
@@ -437,23 +517,27 @@ class ModularRSI(Algorithm):
             )
         self._record(
             "review",
-            {"module": module, "candidate_id": candidate.id, **verdict},
+            {
+                "module": module,
+                "parent_id": parent.id,
+                "candidate_id": candidate.id,
+                "self_calls_to_verify": checks,
+                **verdict,
+            },
         )
         return candidate if verdict["accept"] else None
 
     async def _propose(
-        self, parent, module, prompt, tasks, findings, rng, *, branches=None
+        self, parent, module, prompt, tasks, review_context, rng, *, branches=None
     ):
         """Sample execution before advancing a module's current Snapshot."""
         candidate = await self._edit(
-            parent, module, prompt, findings=findings, branches=branches
+            parent, module, prompt, review_context=review_context, branches=branches
         )
         if candidate is None:
             return None
         accepted = await self._execution_gate(
-            candidate,
-            rng.sample(list(tasks), min(len(tasks), self.config.validation_samples)),
-            module,
+            candidate, self._sample(tasks, rng), module
         )
         self._record(
             "decision",
@@ -466,19 +550,53 @@ class ModularRSI(Algorithm):
         )
         return candidate if accepted else None
 
+    def _sample(self, tasks, rng):
+        return rng.sample(list(tasks), min(len(tasks), self.config.validation_samples))
+
     async def _execution_gate(self, candidate, tasks, module):
-        gate = {"module": module, "snapshot_id": candidate.id}
+        """Check executability independently of task success or reward."""
+        gate = {"module": module, "snapshot_id": candidate.id, "attempts": []}
         try:
             requirements = _mcp.required(
                 self.target.snapshot, candidate, self.config.modules.get("tool", [])
             )
-            results = await self._evaluate(candidate, tasks, label="execution_gate")
-            gate["passed"] = all(row.status == "finished" for row in results)
-            if requirements is not None:
-                gate["mcp"] = requirements
-                gate["mcp"].update(_mcp.validate(requirements, results))
-        except (ValueError, TypeError, KeyError, AttributeError) as error:
-            gate.update(passed=False, problem=str(error))
+            pending = list(tasks)
+            evidence = {}
+            # Retry transient failures once on the same tasks. Replacing a
+            # failing task with an easier one would change the admission test.
+            for _ in range(2):
+                attempt = {"task_ids": [t.task_id for t in pending]}
+                gate["attempts"].append(attempt)
+                try:
+                    rows = await self._evaluate(
+                        candidate, pending, label="execution_gate"
+                    )
+                except (TimeoutError, ConnectionError) as error:
+                    # A batch exception gives no per-task results to retain.
+                    attempt.update(problem=str(error), outcome="infrastructure")
+                    continue
+                outcomes = {row.task.task_id: _execution.outcome(row) for row in rows}
+                attempt["outcomes"] = outcomes
+                if "error" in outcomes.values():
+                    gate["outcome"] = "failed"
+                    break
+                evidence.update((row.task.task_id, row) for row in rows)
+                pending = [
+                    t for t in pending if outcomes[t.task_id] == "infrastructure"
+                ]
+                if not pending:
+                    if requirements is not None:
+                        gate["mcp"] = requirements
+                        gate["mcp"].update(
+                            _mcp.validate(requirements, evidence.values())
+                        )
+                    gate["outcome"] = "passed"
+                    break
+            else:
+                gate["outcome"] = "inconclusive"
+        except _execution.PROGRAM_ERRORS as error:
+            gate.update(outcome="failed", problem=str(error))
+        gate["passed"] = gate["outcome"] == "passed"
         self._record("gate", gate)
         return gate["passed"]
 

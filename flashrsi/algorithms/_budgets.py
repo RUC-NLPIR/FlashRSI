@@ -3,7 +3,7 @@
 import re
 
 
-def budget_reason(result):
+def budget_reason(result, *, allow_embedded_turn_limit=True):
     if result.status != "error":
         return None
     verifier = next(
@@ -26,7 +26,10 @@ def budget_reason(result):
         .partition("\nClaude Code stderr (tail):\n")[0]
         .lower()
     )
-    if error == "max_turns" or re.search(
+    # Diagnostic snippets are useful for a Worker decline. A Target admission
+    # must not treat a traceback quoting the same text as a normal stop.
+    match = re.search if allow_embedded_turn_limit else re.fullmatch
+    if error == "max_turns" or match(
         r"reached maximum number of turns\s*\(\d+\)", error
     ):
         return "turn_limit"
