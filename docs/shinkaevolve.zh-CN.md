@@ -28,7 +28,7 @@ flashrsi run --config examples/quickstart.yaml \
   --algorithm.eval_samples 1
 ```
 
-这会请求一次编辑尝试，单岛屿、不迁移。追加 `--check-only` 可检查初始化，不调用模型，也不验证远端认证。专用 [ShinkaEvolve 配置](../examples/quickstarts/shinkaevolve.yaml)启用双岛屿与周期迁移。覆盖方式见[配置与 CLI](./guide/configuration.md)。
+这会请求一次编辑尝试，单岛屿、不迁移。追加 `--check-only` 可检查初始化，不调用模型，也不验证远端认证。专用 [ShinkaEvolve 配置](../examples/quickstarts/shinkaevolve.yaml)启用双岛屿与周期迁移。迁移要求 `max_steps > migration_interval`，即运行内须出现该间隔的正整数倍尝试。覆盖方式见[配置与 CLI](./guide/configuration.md)。
 
 ## 搜索与选择
 

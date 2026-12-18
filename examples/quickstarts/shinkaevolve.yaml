@@ -28,8 +28,8 @@ algorithm:
   exploitation_alpha: 1.0
   num_top_k_inspirations: 1
   num_archive_inspirations: 1
-  # Islands exchange members every 10 attempts; 0 disables migration.
-  migration_interval: 10
+  # Islands exchange members every 3 attempts; 0 disables migration.
+  migration_interval: 3
   migration_rate: 0.1
   island_elitism: true
   # Proposals whose edited files lexically resemble an island member above

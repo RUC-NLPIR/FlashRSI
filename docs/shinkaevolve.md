@@ -47,8 +47,10 @@ flashrsi run --config examples/quickstart.yaml \
 This requests one edit attempt on a single island without migration. Adding
 `--check-only` checks initialization without calling models or verifying remote
 credentials. The dedicated [ShinkaEvolve configuration](../examples/quickstarts/shinkaevolve.yaml)
-enables two islands and periodic migration. See
-[Configuration & CLI](./guide/configuration.md) for overrides.
+enables two islands and periodic migration. Migration requires
+`max_steps > migration_interval`, i.e. a positive multiple of the interval must
+fall within the run. See [Configuration & CLI](./guide/configuration.md) for
+overrides.
 
 ## Search and selection
 
