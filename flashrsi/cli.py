@@ -226,9 +226,7 @@ def _overrides(args: argparse.Namespace) -> dict[str, Any]:
             # Parser diagnostics may include a credential supplied as the value.
             raise ValueError(f"Invalid YAML value for --set {path}") from None
         _set_value(result, path, value)
-    result.setdefault("run", {})["mode"] = (
-        "evaluate" if args.command == "evaluate" else "run"
-    )
+    _set_value(result, "run.mode", "evaluate" if args.command == "evaluate" else "run")
     if args.command == "evaluate":
         result["run"]["snapshot"] = str(Path(args.snapshot).expanduser().resolve())
     return result
