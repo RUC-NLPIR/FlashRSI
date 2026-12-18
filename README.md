@@ -7,7 +7,7 @@
 <p align="center"><i>One click to reproduce, compare, and develop RSI methods across agents and tasks.</i></p>
 
 <p align="center">
-  FlashRSI provides one experiment interface for <b>14 RSI algorithms</b>, <b>33 benchmarks</b>, and <b>8 harness integrations</b>:
+  FlashRSI provides one experiment interface for <b>15 RSI algorithms</b>, <b>33 benchmarks</b>, and <b>8 harness integrations</b>:
   MiniAgent, Claude Code, Codex, Pi, Hermes, OpenClaw, OpenCode, and JiuwenSwarm. Each run records the resources that changed,
   trajectories that produced the score, and the Snapshot selected at the end.
 </p>
@@ -75,10 +75,10 @@
 - 🧩 **Configurable Experiment Framework**: Combines an RSI method, Target harness, Worker, benchmark,
   and independent model settings in one YAML/CLI experiment. Resource scopes and execution roles can
   change without writing a new runner.
-- 🧪 **33 Benchmarks and 14 RSI Methods**: Covers question answering, reasoning, mathematics, coding,
+- 🧪 **33 Benchmarks and 15 RSI Methods**: Covers question answering, reasoning, mathematics, coding,
   web research, documents, tool use, and interactive tasks, with **38 pinned Hugging Face
   configurations** for 32 suites, plus runnable adaptations of OPRO, GEPA, EvoPrompt, ACE, SkillOpt, SkillAdam,
-  Evo-Harness, AHE, ADAS, DarwinX, Meta-Harness, ModularRSI, RRSI, and Arbor.
+  Evo-Harness, AHE, ADAS, DarwinX, Meta-Harness, ModularRSI, RRSI, Arbor, and ShinkaEvolve.
 - 🧠 **Native Harnesses and Reproducible Evidence**: MiniAgent, Claude Code, Codex, Pi, Hermes, OpenClaw, OpenCode, and JiuwenSwarm map prompts,
   skills, tools, configuration, hooks, plugins, memory, and runtime resources into versioned Snapshots.
   Each run keeps immutable candidates, redacted configuration, Target/Worker trajectories, metrics,
@@ -229,7 +229,7 @@ See [Agent integration](docs/agent-integration.md), [Codex integration](docs/cod
 
 ## Supporting Methods
 
-FlashRSI implements 14 RSI methods:
+FlashRSI implements 15 RSI methods:
 
 | Method | Scope | Search organization | Feedback used |
 | --- | --- | --- | --- |
@@ -247,6 +247,7 @@ FlashRSI implements 14 RSI methods:
 | [DarwinX](https://arxiv.org/abs/2608.07545) | Branch evolution | Branches and recombination | Repeated outcomes, traces |
 | [ModularRSI](https://arxiv.org/abs/2609.14857) | Branch evolution | Independent branches; integration | Success / failure traces |
 | [Arbor](docs/arbor.md) | Branch evolution | Hypothesis tree and insight propagation | Train traces, dev scores |
+| [ShinkaEvolve](https://arxiv.org/abs/2509.19349) | Population evolution | Island populations, bandit operators, novelty gate | Train scores, lexical novelty |
 
 The original diagram and experiment results cover the twelve methods evaluated in the original study.
 
@@ -265,6 +266,8 @@ For independent module evolution and integration, see [ModularRSI](docs/modular-
 For history-guided search with token-cost constraints, see [RRSI](docs/rrsi.md): noise calibration, mechanism budgets, candidate admission, and round-winner selection.
 
 For hypothesis-tree planning, see [Arbor](docs/arbor.md): trunk-based experiments, train/dev adoption gates, and upward lesson synthesis.
+
+For island-population evolution, see [ShinkaEvolve](docs/shinkaevolve.md): bandit-chosen edit operators, pre-evaluation novelty rejection, periodic migration, and best-train final selection.
 
 ### Overall results
 

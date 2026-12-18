@@ -35,6 +35,7 @@ from flashrsi.algorithms import (
     EvoPrompt,
     MetaHarness,
     ModularRSI,
+    ShinkaEvolve,
     SkillAdam,
     SkillOpt,
 )
@@ -125,6 +126,7 @@ _ALGORITHMS = {
     "arbor": Arbor,
     "adas": ADAS,
     "darwinx": DarwinX,
+    "shinkaevolve": ShinkaEvolve,
     "evo_harness": EvoHarness,
     "meta_harness": MetaHarness,
     "modular_rsi": ModularRSI,

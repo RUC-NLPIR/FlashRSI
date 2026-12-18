@@ -3,7 +3,7 @@
 [返回首页](../README.zh-CN.md) · [使用指南](usage.zh-CN.md)
 
 FlashRSI 用同一套实验入口连接 Algorithm、Benchmark 和 Agent，记录演化版本、逐题轨迹与最终 test 结果。
-当前注册 14 个算法、8 个 Target Agent、33 个 Benchmark；接入范围及各项额外配置见
+当前注册 15 个算法、8 个 Target Agent、33 个 Benchmark；接入范围及各项额外配置见
 [Benchmark 配置索引](benchmark-quickstart.md)。注册数量不表示所有组合均已通过真实运行。
 
 首次体验也可使用附带 12 道题的 [quickstart_launch.yaml](../examples/quickstart_launch.yaml)，无需下载 SearchQA 全量数据。Codex 的额外工具链和 Responses API 要求见 [Codex 指南](codex.md)。
@@ -70,16 +70,16 @@ SkillOpt 使用 `num_epochs`、`batch_size` 等。AHE 必须使用 Agent Worker�
 
 | 选择字段 | 可用值 |
 | --- | --- |
-| `algorithm.name` | `ace`、`adas`、`ahe`、`arbor`、`darwinx`、`evo_harness`、`evoprompt`、`gepa`、`meta_harness`、`modular_rsi`、`opro`、`rrsi`、`skilladam`、`skillopt` |
+| `algorithm.name` | `ace`、`adas`、`ahe`、`arbor`、`darwinx`、`evo_harness`、`evoprompt`、`gepa`、`meta_harness`、`modular_rsi`、`opro`、`rrsi`、`shinkaevolve`、`skilladam`、`skillopt` |
 | `agent.name` | `miniagent`、`claude_code`、`codex`、`pi`、`hermes`、`openclaw`、`opencode`、`jiuwenswarm` |
 | `algorithm.worker.type` | `llm`；或 `agent` 并配置 `worker.name: miniagent / claude_code / codex / pi / hermes / openclaw / opencode` |
 | `benchmark.name` | [33 个注册项及对应示例](benchmark-quickstart.md) |
 
-`adas`、`darwinx`、`evo_harness`、`meta_harness`、`modular_rsi`、`rrsi` 和 `ahe`
+`adas`、`darwinx`、`evo_harness`、`meta_harness`、`modular_rsi`、`rrsi`、`shinkaevolve` 和 `ahe`
 需要能编辑文件的 Worker：设置 `algorithm.worker.type: agent`，并填写 `worker.name`
 及其模型配置。入口会在安装依赖前检查 Worker 类型。新算法的完整配置见 `examples/` 同名 YAML，
 具体约束见 [ADAS](adas.md)、[DarwinX](darwinx.md)、[EvoHarness](evo-harness.md)、
-[MetaHarness](meta-harness.md)、[ModularRSI](modular-rsi.md)、[RRSI](rrsi.md)。
+[MetaHarness](meta-harness.md)、[ModularRSI](modular-rsi.md)、[RRSI](rrsi.md)、[ShinkaEvolve](shinkaevolve.zh-CN.md)。
 ModularRSI 使用当前 Benchmark 的 `train` 演化，允许与 dev/test 来自同一数据集；
 train 任务 ID 必须唯一且与 dev/test 不重合。需要配置模块文件映射；可选的独立演化数据
 仍可通过 `benchmark.evolution_data_path` 等现有参数提供，见 [SWE 示例](../examples/quickstarts/modular_rsi_swe_bench.yaml)。默认采用五个运行时模块，

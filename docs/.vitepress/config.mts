@@ -65,6 +65,7 @@ export default defineConfig({
         item('ModularRSI', '/modular-rsi'),
         item('RRSI', '/rrsi'),
         item('Arbor', '/arbor'),
+        item('ShinkaEvolve', '/shinkaevolve'),
         item('Benchmarks', '/integrations/benchmarks'),
         item('Datasets & splits', '/integrations/datasets'),
         item('Harnesses', '/integrations/harnesses'),
