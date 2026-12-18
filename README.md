@@ -790,10 +790,14 @@ Please cite our paper if FlashRSI helps your research:
 
 ```bibtex
 @misc{jin2026flashrsi,
-  title  = {FlashRSI: A Unified Framework for Agent Self-Improvement},
-  author = {Jiajie Jin and Yuze Li and Yuyang Hu and Guanting Dong and
-            Xiaoxi Li and Xinyu Yang and Jiejun Tan and Zhicheng Dou and Yutao Zhu},
+  title  = {{FlashRSI}: A Unified Framework for Agent Recursive Self-Improvement},
+  author = {Jin, Jiajie and Li, Yuze and Hu, Yuyang and Dong, Guanting and
+            Yang, Xinyu and Chen, Yifei and Li, Xiaoxi and Tan, Jiejun and
+            Liu, Yong and Dou, Zhicheng and Zhu, Yutao},
   year   = {2026},
+  doi    = {10.20944/preprints202612.1353.v1},
+  url    = {https://www.preprints.org/manuscript/202612.1353},
+  note   = {Preprints.org, version 1; preprint}
 }
 ```
 
