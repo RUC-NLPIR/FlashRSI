@@ -35,7 +35,7 @@ These methods edit a broader resource scope. Start from their own configurations
 | ModularRSI | Independent module branches and integration, admitted by review/execution gates rather than score gains. | [Guide](../modular-rsi.md) · [中文](../modular-rsi.zh-CN.md) · [YAML](../../examples/modular_rsi.yaml) |
 | RRSI | History-guided revisions with score/cost admission; returns the last accepted version. | [Guide](../rrsi.md) · [中文](../rrsi.zh-CN.md) · [YAML](../../examples/quickstarts/rrsi.yaml) |
 | Arbor | Hypothesis-tree planning; experiments start from the selected trunk and require strict dev gains for adoption. | [Guide](../arbor.md) · [中文](../arbor.zh-CN.md) · [YAML](../../examples/quickstarts/arbor.yaml) |
-| ShinkaEvolve | Island populations with bandit-chosen edit operators, lexical novelty rejection before evaluation, and periodic migration. | [Guide](../shinkaevolve.md) · [中文](../shinkaevolve.zh-CN.md) · [YAML](../../examples/quickstarts/shinkaevolve.yaml) |
+| ShinkaEvolve | Island populations with sampled edit operators (paper-fixed probabilities by default, optional bandit), cosine novelty rejection before evaluation, and periodic migration. | [Guide](../shinkaevolve.md) · [中文](../shinkaevolve.zh-CN.md) · [YAML](../../examples/quickstarts/shinkaevolve.yaml) |
 
 ## Match the Worker to the method
 

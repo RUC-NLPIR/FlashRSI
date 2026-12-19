@@ -165,7 +165,7 @@ FlashRSI 目前实现 15 种 RSI 方法：
 | [DarwinX](https://arxiv.org/abs/2608.07545) | 分支演化 | 分支与重组 | 重复结果、轨迹 |
 | [ModularRSI](https://arxiv.org/abs/2609.14857) | 分支演化 | 独立分支；集成 | 成功 / 失败轨迹 |
 | [Arbor](docs/arbor.zh-CN.md) | 分支演化 | 假设树与经验向上归纳 | Train 轨迹、dev 分数 |
-| [ShinkaEvolve](https://arxiv.org/abs/2509.19349) | 种群演化 | 岛屿种群、bandit 算子、新颖性门禁 | Train 分数、词汇新颖性 |
+| [ShinkaEvolve](https://arxiv.org/abs/2509.19349) | 种群演化 | 岛屿种群、采样算子、新颖性门禁 | Train 分数、词汇余弦新颖性 |
 
 原框架图和下方实验表展示原研究中评估的十二种方法。
 
@@ -185,7 +185,7 @@ SkillOpt 的快慢更新、选优规则和参数预算见 [SkillOpt 使用说明
 
 假设树规划见 [Arbor](docs/arbor.zh-CN.md)，介绍从当前 trunk 出发的实验、train/dev 采纳门禁与经验向上综合。
 
-岛屿种群演化见 [ShinkaEvolve](docs/shinkaevolve.zh-CN.md)，介绍 bandit 编辑算子、评估前新颖性拒绝、周期迁移与按 train 分数的最终选优。
+岛屿种群演化见 [ShinkaEvolve](docs/shinkaevolve.zh-CN.md)，介绍采样编辑算子（默认论文固定概率，可选 bandit）、评估前新颖性拒绝、周期迁移与按 train 分数的最终选优。
 
 这些方法均适配了 FlashRSI 的资源与评估接口。Evo-Harness 和 Harness 资源编辑方法需要 Agent Worker；具体条件见[选型与运行指南](docs/running-experiments.md#choose-an-algorithm-and-harness)。
 

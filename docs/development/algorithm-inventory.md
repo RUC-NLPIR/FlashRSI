@@ -18,6 +18,6 @@ The [runner registry](../../flashrsi/runner.py) contains 15 methods. The resourc
 | [ModularRSI](../modular-rsi.md) | Declared modules | Evolve module branches and integrate them through review and execution gates. | File editing |
 | [RRSI](../rrsi.md) | Harness resources | Diagnose recurring failures and admit revisions using score and cost gates. | File editing |
 | [Arbor](../arbor.md) | Harness resources | Explore a hypothesis tree and synthesize findings from measured branches. | File editing |
-| [ShinkaEvolve](../shinkaevolve.md) | Harness resources | Evolve island populations with bandit operators and a pre-evaluation novelty gate; select the best saved train score. | File editing |
+| [ShinkaEvolve](../shinkaevolve.md) | Harness resources | Evolve island populations with sampled operators and a pre-evaluation novelty gate; select the best saved train score. | File editing |
 
 Text proposals use `worker.ask()` and can come from an LLM Worker or an Agent Worker. File editing requires an Agent Worker with `edit()` support. Each Target must expose the resources and runtime capabilities required by the method. See [algorithm configurations](../integrations/algorithms.md) and [harness capabilities](../integrations/harnesses.md).

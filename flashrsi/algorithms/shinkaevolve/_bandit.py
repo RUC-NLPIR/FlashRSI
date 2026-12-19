@@ -1,8 +1,10 @@
 """UCB1 bandit over edit operators, with the paper's asymmetric reward.
 
 ShinkaEvolve bandit-selects among LLM samplers; FlashRSI runs one Worker model
-per experiment, so the arms here are the edit operators (diff/full/cross) the
-Worker is asked to apply. The reward is the paper's asymmetric exponential
+per experiment, so the default operator choice follows the paper's fixed AIME
+edit probabilities instead. This bandit is the opt-in operator_sampling: bandit
+extension: its arms are the edit operators (diff/full/cross) the Worker is
+asked to apply. The reward is the paper's asymmetric exponential
 u = exp(max(score - max(parent, seed), 0)) - 1, so regressions earn zero rather
 than negative credit. Selection is UCB1 over means normalized by the largest
 reward seen, with epsilon-greedy tie-breaking; unseen arms are tried first.

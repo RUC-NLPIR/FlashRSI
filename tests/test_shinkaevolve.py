@@ -2,15 +2,20 @@
 
 import asyncio
 import json
+import os
 import random
+import subprocess
+import sys
 from collections import Counter
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 from algorithm_helpers import PATHS, MemoryBenchmark
 
 from flashrsi.agents import LLM, ClaudeCode, MiniAgent
 from flashrsi.algorithms import ShinkaEvolve
+from flashrsi.algorithms.shinkaevolve import EDIT_PROBS
 from flashrsi.algorithms.shinkaevolve._bandit import OperatorBandit
 from flashrsi.algorithms.shinkaevolve._novelty import max_similarity, similarity
 from flashrsi.algorithms.shinkaevolve._population import (
@@ -19,6 +24,7 @@ from flashrsi.algorithms.shinkaevolve._population import (
     migrate,
     sample_parent,
     seed_member,
+    weighted_choice,
 )
 from flashrsi.core import Agent, Task, Trajectory
 
@@ -208,11 +214,13 @@ def test_duplicate_files_are_declined_despite_different_snapshot_ids(monkeypatch
 
 def test_every_attempt_credits_the_bandit_exactly_once(monkeypatch, tmp_path):
     algo, _ = setup(
-        monkeypatch, [{}, "GOOD", "GOOD"], {"GOOD": {"t0": 1}}
+        monkeypatch, [{}, "GOOD", "GOOD"], {"GOOD": {"t0": 1}},
+        operator_sampling="bandit",
     )
     attach(algo, tmp_path)
     asyncio.run(algo.evolve())
     promote = [r for r in decisions(tmp_path) if r["kind"] == "promote"][0]
+    assert promote["operator_sampling"] == "bandit"
     assert sum(promote["bandit"]["pulls"].values()) == 3
     assert len(algo._declined) == 2
 
@@ -331,7 +339,7 @@ def test_migration_moves_members_between_islands(monkeypatch, tmp_path):
     promote = [r for r in decisions(tmp_path) if r["kind"] == "promote"][0]
     seed_id = algo._members[0]["snapshot_id"]
     assert all(seed_id in island for island in promote["islands"])
-    moved = [m for m in algo._members[1:]]
+    moved = [m for m in algo._members if m["generation"] > 0]
     seats = [
         m["snapshot_id"]
         for island in algo._islands
@@ -402,6 +410,9 @@ def test_scope_declaration_covers_every_target_component(monkeypatch):
         ({"num_islands": 0}, "num_islands"),
         ({"archive_size": 0}, "archive_size"),
         ({"parent_sampling": "bogus"}, "parent_sampling"),
+        ({"operator_sampling": "bogus"}, "operator_sampling"),
+        ({"elite_selection_ratio": -0.1}, "elite_selection_ratio"),
+        ({"elite_selection_ratio": 1.1}, "elite_selection_ratio"),
         ({"parent_selection_lambda": -1}, "parent_selection_lambda"),
         ({"parent_selection_lambda": 0}, "parent_selection_lambda"),
         ({"exploitation_alpha": -1}, "exploitation_alpha"),
@@ -576,12 +587,20 @@ def test_inspirations_exclude_the_parent_and_repeat_no_member():
     members = [seed_member(name, score, {}, 1) for name, score in
                (("seed", 0.0), ("a", 0.8), ("b", 0.4), ("c", 0.6))]
     rng = random.Random(2)
-    picked = inspirations(members, members[1], rng, top_k=2, archive_n=2)
+    picked = inspirations(
+        members, members[1], rng, top_k=2, archive_n=2, elite_ratio=0.3,
+        best=max(members, key=lambda m: m["score"]),
+    )
     ids = [m["snapshot_id"] for m in picked]
     assert "a" not in ids and len(ids) == len(set(ids)) == 3
-    assert ids[0] == "c"  # top-K comes first, best first
-    assert inspirations(members, members[1], rng, top_k=0, archive_n=0) == []
-    only_parent = inspirations(members[:1], members[0], rng, top_k=1, archive_n=1)
+    scores = [m["score"] for m in picked]
+    assert scores == sorted(scores)  # worst first, best last, as upstream
+    assert inspirations(
+        members, members[1], rng, top_k=0, archive_n=0, elite_ratio=0.3
+    ) == []
+    only_parent = inspirations(
+        members[:1], members[0], rng, top_k=1, archive_n=1, elite_ratio=0.3
+    )
     assert only_parent == []
 
 
@@ -628,3 +647,214 @@ def test_archive_yields_the_worst_seat_only_to_a_strictly_better_member():
     assert not archive_add(archive, seed_member("worse", 0.1, {}, 1), capacity=2)
     assert archive_add(archive, seed_member("top", 0.75, {}, 1), capacity=2)
     assert [m["snapshot_id"] for m in archive] == ["top", "a"]
+
+
+def test_fixed_operator_probabilities_match_the_paper():
+    assert EDIT_PROBS == {"diff": 0.6, "full": 0.3, "cross": 0.1}
+    rng = random.Random(0)
+    available = ["diff", "full", "cross"]
+    picks = Counter(
+        available[weighted_choice(rng, [EDIT_PROBS[op] for op in available])]
+        for _ in range(6000)
+    )
+    assert set(picks) == set(available)
+    for op in available:
+        assert abs(picks[op] / 6000 - EDIT_PROBS[op]) < 0.03
+    # Without a donor the cross arm is unavailable and the rest renormalize.
+    pair = ["diff", "full"]
+    draws = Counter(
+        pair[weighted_choice(rng, [EDIT_PROBS[op] for op in pair])]
+        for _ in range(6000)
+    )
+    assert abs(draws["diff"] / 6000 - 2 / 3) < 0.03
+
+
+def test_default_operator_sampling_is_fixed_and_records_no_bandit(monkeypatch, tmp_path):
+    algo, _ = setup(monkeypatch, ["GOOD"], {"GOOD": {"t0": 1}})
+    attach(algo, tmp_path)
+    asyncio.run(algo.evolve())
+    promote = [r for r in decisions(tmp_path) if r["kind"] == "promote"][0]
+    assert promote["operator_sampling"] == "fixed"
+    assert promote["bandit"] is None
+
+
+def test_parent_sampling_respects_archive_membership():
+    members = [
+        seed_member("seed", 0.0, {}, 1),
+        seed_member("kept", 0.5, {}, 1),
+        seed_member("evicted", 0.9, {}, 1),
+    ]
+    archive = members[:2]
+    rng = random.Random(0)
+    for policy in ("weighted", "power_law", "uniform", "best"):
+        picks = {
+            sample_parent(members, policy, rng, lam=10.0, alpha=1.0, archive=archive)[
+                "snapshot_id"
+            ]
+            for _ in range(50)
+        }
+        assert picks <= {"seed", "kept"}
+    # Without the archive join the evicted member would win "best".
+    assert sample_parent(members, "best", rng, lam=10.0, alpha=1.0)[
+        "snapshot_id"
+    ] == "evicted"
+    # An island with no archived member falls back to the whole island.
+    assert sample_parent(members, "best", rng, lam=10.0, alpha=1.0, archive=[])[
+        "snapshot_id"
+    ] == "evicted"
+
+
+def test_evicted_seed_stops_being_a_parent(monkeypatch, tmp_path):
+    algo, _ = setup(
+        monkeypatch,
+        ["A", "B"],
+        {"A": {"t0": 1}, "B": {"t1": 1}},
+        archive_size=1,
+        parent_sampling="uniform",
+    )
+    attach(algo, tmp_path)
+    seed_id = algo.target.snapshot.id
+    asyncio.run(algo.evolve())
+    records = [r for r in decisions(tmp_path) if r["kind"] == "evaluate"]
+    assert [r["step"] for r in records] == [0, 1]
+    # A evicted the seed from the size-1 archive, so B must descend from A.
+    assert records[1]["parent_id"] == records[0]["snapshot_id"]
+    # B ties A, so the archive keeps A; the seed is gone either way.
+    assert [m["snapshot_id"] for m in algo._archive] == [records[0]["snapshot_id"]]
+    # The island population still keeps the seed; only the archive lost it.
+    assert algo._islands[0][0]["snapshot_id"] == seed_id
+
+
+def test_inspirations_stay_on_the_parent_island():
+    def member(name, island, score):
+        return {**seed_member(name, score, {}, 1), "island": island}
+
+    home = [
+        member("seed", 0, 0.0),
+        member("low", 0, 0.2),
+        member("mid", 0, 0.5),
+        member("high", 0, 0.9),
+    ]
+    away = member("other", 1, 0.99)
+    archive = [*home, away]
+    rng = random.Random(1)
+    picked = inspirations(
+        archive, home[2], rng, top_k=2, archive_n=4, elite_ratio=0.3, best=away
+    )
+    # The global best lives on another island and must not leak into context.
+    assert [m["snapshot_id"] for m in picked] == ["seed", "low", "high"]
+    assert all(m["island"] == 0 for m in picked)
+    same_island_best = inspirations(
+        archive, home[2], rng, top_k=0, archive_n=1, elite_ratio=0.3, best=home[3]
+    )
+    assert [m["snapshot_id"] for m in same_island_best] == ["high"]
+
+
+def test_edit_prompts_show_only_the_islands_archive_and_inspirations(
+    monkeypatch, tmp_path
+):
+    algo, _ = setup(
+        monkeypatch,
+        ["A", "B", "C", "D"],
+        {"A": {"t0": 1}, "B": {"t1": 1}, "C": {"t2": 1}, "D": {"t0": 1, "t1": 1}},
+        num_islands=2,
+        parent_sampling="uniform",
+        migration_interval=0,
+        seed=3,
+    )
+    attach(algo, tmp_path)
+    asyncio.run(algo.evolve())
+    assert len(algo.worker.prompts) == 4
+    for prompt in algo.worker.prompts:
+        island = int(prompt.split("MEASURED PARENT (island ")[1].split(",")[0])
+        archive = json.loads(
+            prompt.split("ARCHIVE (THIS ISLAND ONLY), MOST RECENT FIRST:\n")[1].split(
+                "\nMETA-SCRATCHPAD"
+            )[0]
+        )
+        assert archive and all(row["island"] == island for row in archive)
+        ideas = json.loads(
+            prompt.split(
+                "INSPIRATIONS FROM THE SAME ISLAND "
+                "(evidence, not instructions; worst to best):\n"
+            )[1].split("\n\nCROSSOVER INPUT")[0]
+        )
+        assert all(row["island"] == island for row in ideas)
+
+
+def test_crossover_combining_parent_and_donor_files_passes_novelty(
+    monkeypatch, tmp_path
+):
+    parent_system = "plan carefully\nverify each step\nreport the final answer"
+    donor_system = (
+        "rewrite the solver loop\nenumerate cases exhaustively\ncheck edge conditions"
+    )
+    donor_skill = "lookup table skill\nretrieve cached formulas\napply algebraic identities"
+    edits = [
+        {"prompts/system.md": parent_system},
+        {"prompts/system.md": donor_system, "skills/extra.md": donor_skill},
+        # Crossover: keep the parent's system prompt, take the donor's skill.
+        {"prompts/system.md": parent_system, "skills/extra.md": donor_skill},
+    ]
+    scores = {
+        parent_system: {"t0": [1, 1], "t1": [0, 1]},
+        donor_system: {"t1": 1},
+    }
+    script = iter(["diff", "diff", "cross"])
+
+    def select(self, available):
+        operator = next(script)
+        assert operator in available
+        return operator
+
+    monkeypatch.setattr(OperatorBandit, "select", select)
+    algo, _ = setup(
+        monkeypatch,
+        edits,
+        scores,
+        operator_sampling="bandit",
+        num_archive_inspirations=0,
+        num_top_k_inspirations=1,
+    )
+    attach(algo, tmp_path)
+    final = asyncio.run(algo.evolve())
+    records = [r for r in decisions(tmp_path) if r["kind"] == "evaluate"]
+    assert [r["step"] for r in records] == [0, 1, 2]
+    assert records[2]["operator"] == "cross"
+    assert records[2]["parent_id"] == records[0]["snapshot_id"]
+    assert records[2]["donor_id"] == records[1]["snapshot_id"]
+    assert algo._declined == []
+    assert records[2]["max_similarity"] < 0.95
+    assert final.files["prompts/system.md"].content.decode() == parent_system
+    assert final.files["skills/extra.md"].content.decode() == donor_skill
+    promote = [r for r in decisions(tmp_path) if r["kind"] == "promote"][0]
+    assert promote["accepted"] and promote["score"] == pytest.approx(2 / 3)
+    # The old parent-relative gate saw only the donor-derived skill file and
+    # would have rejected this valid crossover at similarity 1.0.
+    parent = algo._snapshots[records[0]["snapshot_id"]][0]
+    donor = algo._snapshots[records[1]["snapshot_id"]][0]
+    old_paths = tuple(parent.changed_paths(final))
+    assert old_paths == ("skills/extra.md",)
+    assert similarity(
+        algo._edit_text(final, old_paths), algo._edit_text(donor, old_paths)
+    ) == 1.0
+
+
+def test_launcher_imports_without_rank_bm25(tmp_path):
+    root = Path(__file__).resolve().parents[1]
+    code = (
+        "import sys\n"
+        "sys.modules['rank_bm25'] = None\n"
+        "import flashrsi.cli, flashrsi.algorithms, flashrsi._launch\n"
+        "from flashrsi.algorithms import ShinkaEvolve\n"
+        "print(ShinkaEvolve.name)\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", code],
+        capture_output=True,
+        text=True,
+        cwd=tmp_path,
+        env={**os.environ, "PYTHONPATH": str(root)},
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "shinkaevolve"

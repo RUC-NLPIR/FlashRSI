@@ -247,7 +247,7 @@ FlashRSI implements 15 RSI methods:
 | [DarwinX](https://arxiv.org/abs/2608.07545) | Branch evolution | Branches and recombination | Repeated outcomes, traces |
 | [ModularRSI](https://arxiv.org/abs/2609.14857) | Branch evolution | Independent branches; integration | Success / failure traces |
 | [Arbor](docs/arbor.md) | Branch evolution | Hypothesis tree and insight propagation | Train traces, dev scores |
-| [ShinkaEvolve](https://arxiv.org/abs/2509.19349) | Population evolution | Island populations, bandit operators, novelty gate | Train scores, lexical novelty |
+| [ShinkaEvolve](https://arxiv.org/abs/2509.19349) | Population evolution | Island populations, sampled operators, novelty gate | Train scores, lexical-cosine novelty |
 
 The original diagram and experiment results cover the twelve methods evaluated in the original study.
 
@@ -267,7 +267,7 @@ For history-guided search with token-cost constraints, see [RRSI](docs/rrsi.md):
 
 For hypothesis-tree planning, see [Arbor](docs/arbor.md): trunk-based experiments, train/dev adoption gates, and upward lesson synthesis.
 
-For island-population evolution, see [ShinkaEvolve](docs/shinkaevolve.md): bandit-chosen edit operators, pre-evaluation novelty rejection, periodic migration, and best-train final selection.
+For island-population evolution, see [ShinkaEvolve](docs/shinkaevolve.md): sampled edit operators (paper-fixed probabilities by default, optional bandit), pre-evaluation novelty rejection, periodic migration, and best-train final selection.
 
 ### Overall results
 
