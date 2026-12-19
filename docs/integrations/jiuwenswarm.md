@@ -18,7 +18,7 @@ Each task loads these two modules from its selected Snapshot. The pinned wheels 
 | --- | --- |
 | OPRO, GEPA, EvoPrompt, ACE | The Target instruction file, `prompts/system.md`. |
 | SkillOpt, SkillAdam, Evo-Harness | Native skills under `skills/<name>/SKILL.md`. SkillAdam needs an existing Markdown skill. Evo-Harness can also read the configuration. |
-| AHE, ADAS, Arbor, DarwinX, Meta-Harness, RRSI | All five declared components. For example, a candidate can change when the ReAct loop stops, import its own Python helper, or update the native configuration. |
+| AHE, ADAS, Arbor, DarwinX, Meta-Harness, RRSI, ShinkaEvolve | All five declared components. For example, a candidate can change when the ReAct loop stops, import its own Python helper, or update the native configuration. |
 | ModularRSI | The existing files listed under each branch in `algorithm.modules`. |
 
 By default each run selects the skill directories present in its Snapshot. Set `agent.skills` to a list when you want a fixed selection. For SkillAdam with the example seed below, use `algorithm.skill_path: skills/qa/SKILL.md`.

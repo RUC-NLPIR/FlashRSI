@@ -83,6 +83,7 @@ _EDITING_ALGORITHMS = {
     "meta_harness",
     "modular_rsi",
     "rrsi",
+    "shinkaevolve",
 }
 _TAU_REQUIREMENT = "tau2 @ git+https://github.com/sierra-research/tau2-bench.git@fc0055dc4e0a316c3f83133267fbd6faaa770992"
 

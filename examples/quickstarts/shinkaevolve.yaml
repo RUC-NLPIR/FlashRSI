@@ -1,0 +1,64 @@
+# ShinkaEvolve core mechanism port on SearchQA. See docs/shinkaevolve.md for
+# costs, the novelty gate and differences from the official Shinka driver.
+# Copy this file to shinkaevolve.local.yaml in the same directory and set each
+# role's model, credentials and endpoint independently. The launcher also reads
+# FLASHRSI_AGENT_* and FLASHRSI_WORKER_* overrides. For the CLI use --set.
+run:
+  output_dir: "../../runs"
+
+benchmark:
+  name: searchqa
+  split: auto
+  seed: 42
+  limit: 30
+
+agent:
+  name: miniagent
+  llm:
+    model_name: your-target-model
+    api_key: null
+    # Required for SearchQA. The Target container must be able to reach this URL.
+    base_url: null
+
+algorithm:
+  name: shinkaevolve
+  # Search sees train only. runner grades test once after final promotion.
+  max_steps: 6
+  num_islands: 2
+  archive_size: 40
+  # Weighted sampling balances fitness against how often a parent was used.
+  # If no local member is archived, the island samples from all its members.
+  parent_sampling: weighted
+  parent_selection_lambda: 10.0
+  exploitation_alpha: 1.0
+  # fixed uses the paper's AIME edit probabilities (diff/full/cross =
+  # 0.6/0.3/0.1); bandit opts into the UCB1 operator bandit extension.
+  operator_sampling: fixed
+  num_top_k_inspirations: 1
+  num_archive_inspirations: 1
+  elite_selection_ratio: 0.3
+  # Islands exchange members every 3 attempts; 0 disables migration.
+  migration_interval: 3
+  migration_rate: 0.1
+  island_elitism: true
+  # Exact duplicates across all islands are rejected first. When lexical
+  # TF-IDF cosine exceeds this threshold on the local island, only an enabled
+  # Judge with an explicit NOVEL verdict can allow evaluation. Ties pass.
+  novelty_threshold: 0.95
+  novelty_judge: false
+  # Used only when operator_sampling: bandit.
+  bandit_epsilon: 0.2
+  bandit_c: 1.0
+  eval_samples: 1
+  # Summarize every N fully evaluated candidates per island. 0 disables summaries.
+  scratchpad_every: 0
+  seed: 42
+  max_evidence_chars: 24000
+  worker:
+    type: agent
+    name: miniagent
+    llm:
+      model_name: your-worker-model
+      api_key: null
+      base_url: null
+    max_turns: 30
