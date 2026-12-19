@@ -43,9 +43,7 @@ class OperatorBandit:
             arm = self._rng.choice(unseen)
             self._submitted[arm] += 1
             return arm
-        counts = {
-            arm: max(self._submitted[arm], self._pulls[arm]) for arm in self.arms
-        }
+        counts = {arm: max(self._submitted[arm], self._pulls[arm]) for arm in self.arms}
         t = sum(counts.values())
         bonus = 2.0 * math.log(max(t, 2))
         scores = {}

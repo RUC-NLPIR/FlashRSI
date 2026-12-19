@@ -87,6 +87,7 @@ class GenericLauncherTests(unittest.TestCase):
                             "meta_harness",
                             "modular_rsi",
                             "rrsi",
+                            "shinkaevolve",
                         }
                         else "llm"
                     )
@@ -103,6 +104,23 @@ class GenericLauncherTests(unittest.TestCase):
         for cfg in (config(algorithm="unknown"), config(algorithm="ahe")):
             with self.assertRaises(ValueError):
                 _launch._plan(cfg)
+
+    def test_shinkaevolve_requires_an_editing_worker_before_install(self):
+        path = launcher.ROOT / "examples/quickstarts/shinkaevolve.yaml"
+        plan = _launch._plan(load_config(path))
+        self.assertEqual(plan["algorithm"], "shinkaevolve")
+        self.assertEqual(plan["worker"], "miniagent")
+        invalid = config(algorithm="shinkaevolve", worker="llm")
+        with (
+            patch.object(_launch, "_load", return_value=invalid),
+            patch.object(launcher, "_runtime", side_effect=AssertionError) as install,
+            contextlib.redirect_stderr(io.StringIO()) as errors,
+        ):
+            self.assertEqual(launcher.main(["--_launch", "--config", str(path)]), 1)
+        install.assert_not_called()
+        self.assertIn(
+            "shinkaevolve requires algorithm.worker.type: agent", errors.getvalue()
+        )
 
     def test_yaml_relative_paths_and_independent_judge_overrides(self):
         path = self.root / "experiment.yaml"

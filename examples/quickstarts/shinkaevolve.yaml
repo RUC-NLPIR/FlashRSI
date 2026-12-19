@@ -1,6 +1,8 @@
 # ShinkaEvolve core mechanism port on SearchQA. See docs/shinkaevolve.md for
 # costs, the novelty gate and differences from the official Shinka driver.
-# Fill in BOTH role models and credentials before running.
+# Copy this file to shinkaevolve.local.yaml in the same directory and set each
+# role's model, credentials and endpoint independently. The launcher also reads
+# FLASHRSI_AGENT_* and FLASHRSI_WORKER_* overrides. For the CLI use --set.
 run:
   output_dir: "../../runs"
 
@@ -14,7 +16,9 @@ agent:
   name: miniagent
   llm:
     model_name: your-target-model
-    api_key: your-target-api-key
+    api_key: null
+    # Required for SearchQA. The Target container must be able to reach this URL.
+    base_url: null
 
 algorithm:
   name: shinkaevolve
@@ -23,7 +27,7 @@ algorithm:
   num_islands: 2
   archive_size: 40
   # Weighted sampling balances fitness against how often a parent was used.
-  # Parents are drawn from the island's archived members.
+  # If no local member is archived, the island samples from all its members.
   parent_sampling: weighted
   parent_selection_lambda: 10.0
   exploitation_alpha: 1.0
@@ -37,16 +41,16 @@ algorithm:
   migration_interval: 3
   migration_rate: 0.1
   island_elitism: true
-  # Proposals whose cosine similarity (TF-IDF lexical feature vectors) to an
-  # island member exceeds this threshold are rejected before any evaluation.
-  # 1.0 accepts ties.
+  # Exact duplicates across all islands are rejected first. When lexical
+  # TF-IDF cosine exceeds this threshold on the local island, only an enabled
+  # Judge with an explicit NOVEL verdict can allow evaluation. Ties pass.
   novelty_threshold: 0.95
   novelty_judge: false
   # Used only when operator_sampling: bandit.
   bandit_epsilon: 0.2
   bandit_c: 1.0
   eval_samples: 1
-  # 0 disables the periodic meta-scratchpad summary.
+  # Summarize every N fully evaluated candidates per island. 0 disables summaries.
   scratchpad_every: 0
   seed: 42
   max_evidence_chars: 24000
@@ -55,5 +59,6 @@ algorithm:
     name: miniagent
     llm:
       model_name: your-worker-model
-      api_key: your-worker-api-key
+      api_key: null
+      base_url: null
     max_turns: 30

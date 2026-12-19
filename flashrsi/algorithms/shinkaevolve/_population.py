@@ -3,8 +3,7 @@
 Ports the paper's population mechanics (arXiv 2509.19349 §3) onto plain member
 dicts. A member is one evaluated Snapshot plus its search metadata; islands hold
 references to members, so an offspring count follows its member across a move.
-Parents and inspirations are drawn from the island's archived members, matching
-upstream's archive-joined queries with island separation enforced.
+Parents fall back to the entire island only when it has no archive seats.
 """
 
 from __future__ import annotations
@@ -68,8 +67,9 @@ def sample_parent(
     """
     pool = members
     if archive is not None:
-        archived = {m["snapshot_id"] for m in archive}
-        pool = [m for m in members if m["snapshot_id"] in archived] or members
+        # Each island has a distinct seed record for the same source Snapshot.
+        archived = {id(m) for m in archive}
+        pool = [m for m in members if id(m) in archived] or members
     if policy == "uniform":
         return rng.choice(pool)
     if policy == "best":
@@ -109,8 +109,7 @@ def inspirations(
     island_archive = [
         m
         for m in archive
-        if m["island"] == parent["island"]
-        and m["snapshot_id"] != parent["snapshot_id"]
+        if m["island"] == parent["island"] and m["snapshot_id"] != parent["snapshot_id"]
     ]
     picked: list[dict] = []
     seen = {parent["snapshot_id"]}
@@ -185,16 +184,13 @@ def migrate(
 
 def archive_add(archive: list[dict], member: dict, capacity: int) -> bool:
     """Admit a member; a full archive yields its worst seat only to a better one."""
-    if len(archive) < capacity:
-        archive.append(member)
-        return True
-    worst = min(archive, key=lambda m: m["score"])
-    if member["score"] <= worst["score"]:
-        return False
-    for i, seated in enumerate(archive):
-        if seated is worst:
-            archive[i] = member
-            break
+    if len(archive) == capacity:
+        worst = min(range(len(archive)), key=lambda i: archive[i]["score"])
+        if member["score"] <= archive[worst]["score"]:
+            return False
+        archive.pop(worst)
+    # Reversed archive views must show admissions in recency order.
+    archive.append(member)
     return True
 
 

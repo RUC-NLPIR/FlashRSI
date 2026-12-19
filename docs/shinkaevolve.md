@@ -1,280 +1,136 @@
 # ShinkaEvolve
 
-**English** · [简体中文](./shinkaevolve.zh-CN.md)
+**English** · [简体中文](./shinkaevolve.zh-CN.md) · [Algorithm overview](./integrations/algorithms.md) · [SearchQA configuration](../examples/quickstarts/shinkaevolve.yaml)
 
-[Algorithm overview](./integrations/algorithms.md) · [Example configuration](../examples/quickstarts/shinkaevolve.yaml)
+ShinkaEvolve searches several populations of harness versions called islands. The algorithm samples an island, a parent and an edit operator. The Worker applies the requested edit to the parent. Before spending train evaluations, the algorithm checks for exact duplicates across all islands and screens for similar work within the selected island. Islands periodically exchange members.
 
-ShinkaEvolve evolves harness versions in island subpopulations. Edit operators
-follow the paper's fixed AIME probabilities by default (`operator_sampling:
-bandit` opts into a UCB1 operator bandit), a cosine novelty gate rejects
-near-duplicate proposals before any evaluation is spent on them, and islands
-periodically exchange members. Every evaluated candidate joins its island and a
-bounded archive; parents and inspirations are drawn from the island's archived
-members. The final choice is the best saved train score over every evaluated
-version, including the initial one. Dev is never used.
+**Evaluation, archive admission and final selection are separate decisions.** Every evaluated version stays eligible for the final choice. The archive limits which members normally supply parents and examples for the next edit. After search, the version with the highest saved mean train score wins. The earliest version wins ties.
 
 ## Requirements
 
-Train must be non-empty with unique `task_id` values. Every per-task primary
-metric returned by an evaluation must lie in `[0, 1]`; the algorithm checks this
-as results arrive. Dev is not required. Train is used for search evidence and
-final selection, so its score is not independent generalization evidence. The
-runner grades test once on the selected Snapshot after the search ends.
+- Train must be nonempty with unique `task_id` values. Each per-task primary metric must lie in `[0, 1]`. Search uses neither dev nor test. The runner scores the selected Snapshot on one full test batch after selection. Train scores reflect search on those same tasks.
+- Set `algorithm.worker.type: agent` and select a [harness](./integrations/harnesses.md) that can edit files. The Worker sees and can edit all components the Target declares. A Target must expose its runtime as a component to allow changes to that code.
+- The [SearchQA template](../examples/quickstarts/shinkaevolve.yaml) uses MiniAgent for both roles. Follow the [installation guide](./guide/installation.md), use Linux or WSL for the Worker's shell and provide Docker CLI with a reachable Linux daemon.
 
-The Worker must be a file-editing Agent (`algorithm.worker.type: agent`), with
-its own model and connection. `evolve_scope = {"*"}` allows editing every
-component the Target declares. Editing runtime code requires the Target to
-expose it; closed harness internals are never opened. See
-[Harness integrations](./integrations/harnesses.md).
+## Check the SearchQA example
 
-## Run a small example
-
-Prepare the environment as in the [installation guide](./guide/installation.md),
-configure Target and Worker connections in
-[examples/quickstart.yaml](../examples/quickstart.yaml), then from the repository
-root run:
+Work from the source repository root. Inspect the plan and create a private copy beside the template.
 
 ```bash
-flashrsi run --config examples/quickstart.yaml \
-  --algorithm shinkaevolve \
-  --algorithm.worker.type agent \
-  --algorithm.worker.name miniagent \
-  --algorithm.worker.max_turns 30 \
-  --algorithm.max_steps 1 \
-  --algorithm.num_islands 1 \
-  --algorithm.migration_interval 0 \
-  --algorithm.eval_samples 1
+python scripts/run_experiment.py --config examples/quickstarts/shinkaevolve.yaml --plan
+cp examples/quickstarts/shinkaevolve.yaml examples/quickstarts/shinkaevolve.local.yaml
 ```
 
-This requests one edit attempt on a single island without migration. Adding
-`--check-only` checks initialization without calling models or verifying remote
-credentials. The dedicated [ShinkaEvolve configuration](../examples/quickstarts/shinkaevolve.yaml)
-enables two islands and periodic migration. Migration requires
-`max_steps > migration_interval`, i.e. a positive multiple of the interval must
-fall within the run. See [Configuration & CLI](./guide/configuration.md) for
-overrides.
+The launcher checks the Worker type and reports prerequisites. `--plan` returns before model settings and host readiness are validated. Set `model_name`, `api_key` and `base_url` independently under `agent.llm` and `algorithm.worker.llm` in the private copy. **SearchQA requires an explicit `agent.llm.base_url` reachable from the Target container.** Keep `algorithm.worker.name: miniagent` for this example.
+
+The [launcher](./experiment-launcher.zh-CN.md) accepts `FLASHRSI_AGENT_*` and `FLASHRSI_WORKER_*` overrides. The direct CLI reads YAML and [command-line overrides](./guide/configuration.md) such as dotted options and `--set`. Supply its role settings separately.
+
+Use the bundled 12 local questions to check initialization without downloading SearchQA. The following command requests a 6/3/3 split.
+
+```bash
+flashrsi run --config examples/quickstarts/shinkaevolve.local.yaml \
+  --benchmark.data_path examples/data/quickstart.jsonl \
+  --benchmark.split '{train: 0.5, dev: 0.25, test: 0.25}' \
+  --benchmark.limit 12 --check-only
+```
+
+`--check-only` initializes the combination without running tasks or checking remote authentication. Removing this flag starts an experiment and can incur charges. The template on its own uses the native SearchQA split and a limit of 30. Preparing that source can require a full download even when evaluating a subset.
 
 ## Search and selection
 
-1. Evaluate the initial version on the full train split `eval_samples` times;
-   save the mean total score and per-task means. Every island is seeded with
-   its own copy of this initial program (generation 0), as upstream copies the
-   seed into each island; each copy carries its island's metadata and enters
-   the archive. The seed is the fallback final choice.
-2. At the start of an attempt whose index is a positive multiple of
-   `migration_interval`, islands exchange members. Each island of size above 1
-   plans `max(1, int(size * migration_rate))` migrants, capped by the eligible
-   count. Generation-0 seeds never migrate; with `island_elitism` the island's
-   best evaluated member stays home. All moves are planned before any member
-   moves, a member moves at most once per round, and each destination is a
-   uniformly random other island. `migration_interval: 0` disables migration.
-3. Sample one island uniformly, then one parent from it under
-   `parent_sampling`. As upstream, the sampling pool is the island's members
-   that sit in the archive; an island with no archived member falls back to
-   its whole population. An evicted member stops being a possible parent.
-   - `weighted` (default): with median fitness `m` and scale
-     `max(median(|F - m|), 1e-6)`, weight
-     `sigmoid(lambda * (F - m) / scale) / (1 + offspring_count)`. Fitness is
-     rewarded, overused parents are penalized.
-   - `power_law`: rank members best-first (ties keep the earlier member) and
-     sample proportionally to `rank ** (-exploitation_alpha)`; `0` is uniform.
-   - `uniform`: every member equally likely.
-   - `best`: the highest score; ties keep the earlier member.
-4. Choose an edit operator among `diff`, `full` and `cross`. By default
-   (`operator_sampling: fixed`) the paper's Appendix B.2 (AIME) probabilities
-   apply: 0.6/0.3/0.1, renormalized over the available operators.
-   `operator_sampling: bandit` opts into the UCB1 operator bandit (next
-   section). `cross` is available only when the parent has inspirations.
-   Inspirations are island-local, as upstream with island separation: the
-   global best member when it sits on the parent's island, then
-   `int(num_archive_inspirations * elite_selection_ratio)` elites of the
-   island's archive, then random island-archive members up to
-   `num_archive_inspirations`, plus the top `num_top_k_inspirations` remaining
-   island-archive members — excluding the parent, without repeats, ordered
-   worst-first so the strongest examples land last in the prompt. The
-   crossover donor is a uniformly random inspiration.
-5. The Worker receives the parent checkout, its trajectories, the inspiration
-   rows, this island's archive view (most recent first), the island's
-   meta-scratchpad and the component rules. For `cross`, a temporary read-only
-   donor checkout is placed inside the working directory and removed before
-   commit. The reply's `<DESIGN>` account is saved.
-6. Clean runtime artifacts and commit. Unchanged edits, illegal resource
-   changes, and file states duplicate of any evaluated version are declined
-   without evaluation. Every attempt, including declined ones, consumes one
-   `max_steps` budget and, in bandit mode, credits the chosen arm once.
-7. Screen the proposal for novelty against its island (next section). Rejected
-   proposals are not evaluated; they still consume the attempt and, in bandit
-   mode, credit the bandit with reward zero.
-8. Evaluate accepted proposals on the full train split `eval_samples` times.
-   The candidate joins its island (generation = parent + 1) and the archive.
-   The parent's offspring count grows by one. In bandit mode the reward is
-   `exp(max(score - max(parent_score, seed_score), 0)) - 1`, so regressions
-   earn zero rather than negative credit.
-9. If `scratchpad_every` is positive, every that many evaluated steps the
-   Worker summarizes this island's archive view into a meta-scratchpad that
-   later edit prompts on the same island read verbatim. `0` disables it.
-10. Select the highest saved train score over every evaluated member,
-    including the seed; exact ties keep the earlier member. Old scores are
-    never refreshed. The Target's active version switches only at this single
-    final promotion.
+1. **Measure the seed.** Evaluate the initial Snapshot on all train tasks `eval_samples` times. For every version, compute one mean over all raw task scores across repetitions. This avoids rounding each batch before comparing versions. Parent selection, archive admission, rewards and final selection use that same score. Keep the per-task means and individual runs for inspection. Each island starts with a separate generation-zero member sharing the same Snapshot and scores. Its island identity and offspring count are independent.
+2. **Maintain one bounded archive.** Seeds enter in island order under the same rule as new members. Admit while space remains. Once full, replace a lowest-scoring member only for a strictly higher score. Append new admissions so each island sees its most recent admission first. With three islands and one seat, only the first seed enters initially. All three islands can still evolve.
+3. **Migrate before sampling.** Steps start at zero. Before each positive multiple of `migration_interval`, plan all moves, then move each chosen member once to a uniformly random other island. The example checks for moves before attempt four of six. A positive rate allows up to `max(1, int(island_size * migration_rate))` eligible migrants. Seeds stay home. With `island_elitism`, the best non-seed member also stays. A member retains its offspring count and archive status. Its new island sees it immediately. Past evaluation counts and summaries stay on the island that generated them.
+4. **Sample a parent.** Choose an island uniformly. Use its archived members if available, otherwise its entire population. Membership follows the individual member record. A seat held by another island's seed cannot qualify this island's seed.
+5. **Collect inspirations.** Exclude the parent and duplicates. When archive slots are requested, consider the global best if it belongs to this island, then up to `int(num_archive_inspirations * elite_selection_ratio)` local archive leaders. Fill remaining slots randomly from the local archive. Add the best `num_top_k_inspirations` remaining local archive members. Show them from lowest to highest score.
+6. **Edit and screen.** The Worker gets the parent checkout, train trajectories, inspirations, local archive, latest local summary and component rules. It edits once and reports its design. For `cross`, choose a donor uniformly from the inspirations. The prompt asks the Worker to treat the temporary donor checkout as read-only. Filesystem permissions do not enforce this request. The checkout is removed before creating the candidate Snapshot. Apply the duplicate and novelty checks below.
+7. **Measure surviving candidates.** Repeat the same train evaluation as for the seed. Append each scored candidate to its island and the complete history, increment the parent's offspring count, then decide archive admission. Each candidate is one generation beyond its parent.
+8. **Update the island summary.** With `scratchpad_every = T > 0`, the Worker writes a meta-scratchpad at each positive multiple of T completed local candidates. All repetitions must finish. Ties, regressions and candidates outside the archive count. Seeds, declined edits, incomplete evaluations and arrivals through migration do not. Summarize the island's archive or, if empty, its T most recent completed candidates. The next edit on that island reads the new summary.
+9. **Select once.** Compare the saved scores of the seed and every evaluated candidate, including evicted members. Promote the earliest maximum without re-evaluating it.
 
-## Operator selection
+## Parent and operator selection
 
-With one Worker model per experiment, the default `operator_sampling: fixed`
-uses the paper's Appendix B.2 (AIME) patch-type probabilities —
-`diff` 0.6, `full` 0.3, `cross` 0.1 — renormalized when `cross` has no donor,
-exactly as upstream's prompt sampler does for a single model.
-
-`operator_sampling: bandit` opts into a UCB1 bandit whose arms are the edit
-operators (an extension; the paper bandit-selects among LLM samplers). Unseen
-arms are tried first (uniformly). Once every available arm has been tried,
-each arm scores
+The default `weighted` policy uses the [pinned implementation's median and median absolute deviation (MAD)](https://github.com/SakanaAI/ShinkaEvolve/blob/ac57460c52b1a8311c818b87c7ab41d9e5b62d31/shinka/database/parents.py#L359-L381). Section 3.1 of the paper centers the scores at the median. The code also divides the difference by a robust scale.
 
 ```text
-normalized_mean = mean_reward / max_reward_seen   (raw mean when none seen)
-score = normalized_mean + bandit_c * sqrt(2 * ln(max(t, 2)) / n_arm)
+m = median(scores in the parent pool)
+scale = max(median(abs(score - m)), 1e-6)
+weight = sigmoid(parent_selection_lambda * (score - m) / scale) / (1 + offspring)
 ```
 
-where `t` is the total number of pulls. Selection is epsilon-greedy over these
-scores: with probability `bandit_epsilon` a non-winning arm is chosen uniformly,
-otherwise a highest-scoring arm is chosen uniformly. Rewards are normalized by
-the largest reward observed, so the scale adapts to the benchmark.
+`power_law` samples by `rank ** (-exploitation_alpha)` with rank 1 for the best. `uniform` gives each member the same probability. `best` takes the first highest-scoring member in pool order.
+
+By default the algorithm selects a focused edit (`diff`), a rewrite (`full`) or a recombination (`cross`) with probabilities **0.6, 0.3 and 0.1**. Without a donor, only `diff` and `full` are available, with probabilities 2/3 and 1/3.
+
+`operator_sampling: bandit` enables an optional UCB1 policy over edit operators. It tries unseen available operators uniformly first. Each completed attempt counts once. Declines and novelty rejections earn zero. A measured edit earns `exp(max(score - max(parent_score, seed_score), 0)) - 1`.
+
+```text
+normalized_mean = mean_reward / largest_observed_reward   (use the mean if all rewards are zero)
+ucb = normalized_mean + bandit_c * sqrt(2 * ln(max(total_pulls, 2)) / operator_pulls)
+```
+
+The policy picks uniformly among UCB winners, with probability `bandit_epsilon` reserved for other available operators. If all scores tie, selection is uniform.
 
 ## Novelty gate
 
-Upstream embeds each whole program with an embedding model and rejects a
-proposal whose cosine similarity to its island exceeds a threshold. FlashRSI
-ships no embedding model and adds no dependency for one, so this port embeds
-text as TF-IDF weighted token unigram+bigram vectors and applies the same
-cosine rule — a disclosed lexical approximation, not semantic similarity.
+**Exact file checks come first.** Reject unchanged or illegal edits and exact matches to any evaluated version across all islands before calling the judge or evaluating the candidate. Snapshot comparisons include paths, file bytes, component assignments and executable flags.
 
-The comparison paths are the union of paths where the candidate differs from
-*any* island member, so a crossover's parent-derived and donor-derived files
-are both visible; scaffolding shared by the whole island is not compared at
-all. Each text is the content of those paths (with path headers). The
-candidate and the island members form one corpus:
+For the [lexical check](../flashrsi/algorithms/shinkaevolve/_novelty.py), take the sorted union of paths where the candidate differs from at least one current island member. This includes files inherited from either side of a crossover. A long shared skill and a short rewritten prompt each contribute one path when both vary across the island.
 
-```text
-idf(term) = ln((1 + n_docs) / (1 + df(term))) + 1
-vector    = L2-normalized tf * idf over token unigrams + adjacent bigrams
-sim(member) = cosine(candidate vector, member vector), clamped to [0, 1]
-max_sim     = max over island members
-```
+- For each text path, the corpus consists of the candidate and the island's text files at that path with matching component and executable flag. Lowercase the text, then tokenize Unicode words, individual Han characters, operators and punctuation. Use token counts and adjacent token-pair counts, multiply by `ln((1 + document_count) / (1 + document_frequency)) + 1`, then compute cosine similarity between normalized vectors.
+- Identical file states, including two absent files, score 1. A difference in presence, component or executable flag scores 0, as do distinct binary contents. For text, two empty token streams score 1 and one empty stream scores 0.
+- Average path scores with equal weight for each member. Take the highest mean as `max_similarity`. Break ties by island order. An exact match with no changed paths has already been rejected.
 
-Identical feature multisets score exactly `1.0`; disjoint features score `0`;
-empty token streams score `0`. idf downweights tokens every member shares.
-The proposal is rejected when `max_sim > novelty_threshold`, so a tie at the
-threshold is accepted. With `novelty_judge: true`, a high-similarity proposal
-is additionally shown to the Worker (`worker.ask`) against the most similar
-member; a reply starting with `NOVEL` overrides the rejection. Rejection
-happens before any benchmark evaluation. Unlike upstream's within-step retry
-loop, each rejected proposal consumes one attempt; rejection sampling is
-realized across attempts.
+Only `max_similarity > novelty_threshold` triggers the high-similarity rule. A tie passes this gate. At threshold 1 the exact duplicate check still applies. By default a high-similarity proposal is rejected. With `novelty_judge: true`, the Worker may override this decision.
+
+The judge sees a difference between the nearest member and the candidate with surrounding context. Both sides, path names, labels and truncation markers share `max_evidence_chars`. Fixed instructions are separate. If the budget cannot show a useful difference, the algorithm records a rejection without asking. The judge skips binary files (invalid UTF-8 or NUL bytes) and excludes paths containing known runtime secrets in their names or contents.
+
+The judge should return only `NOVEL` or `NOT NOVEL` on one line. Use `NOT NOVEL` when uncertain. The [parser](../flashrsi/algorithms/shinkaevolve/_prompts.py) ignores case and surrounding whitespace. For compatibility it also recognizes exactly two earlier examples, `NOVEL it adds a new mechanism.` and `NOT NOVEL cosmetic rename.`, with or without the final period. Only a positive verdict admits the candidate. Other replies, including free-form explanations, are recorded as invalid and rejected without a retry or a Target evaluation. Worker execution errors propagate.
 
 ## Parameters and cost
 
-Implementation defaults live under `algorithm`.
+Defaults live under `algorithm`. The [SearchQA example](../examples/quickstarts/shinkaevolve.yaml) overrides `max_steps` to 6 and `migration_interval` to 3.
 
 | Field | Default | Meaning |
 | --- | --- | --- |
-| `max_steps` | `10` | Edit attempts; integer, at least 1. Declined and novelty-rejected proposals count. |
-| `num_islands` | `2` | Island subpopulations; integer, at least 1. All seeded with the initial version. |
-| `archive_size` | `40` | Bounded archive capacity; integer, at least 1. A full archive yields its worst seat only to a strictly better member. |
-| `parent_sampling` | `weighted` | One of `weighted`, `power_law`, `uniform`, `best`. |
-| `parent_selection_lambda` | `10.0` | Weighted-sampling sigmoid sharpness; number, greater than 0. |
-| `exploitation_alpha` | `1.0` | Power-law rank exponent; number, at least 0. `0` is uniform. |
-| `operator_sampling` | `fixed` | `fixed` uses the paper's AIME edit probabilities; `bandit` opts into the UCB1 operator bandit. |
-| `num_top_k_inspirations` | `1` | Best remaining island-archive members shown as inspirations; integer, at least 0. |
-| `num_archive_inspirations` | `1` | Island-archive inspiration slots (global best if same island, elites, random fill); integer, at least 0. |
-| `elite_selection_ratio` | `0.3` | Elite share of the archive inspiration slots; number in `[0, 1]`. |
-| `migration_interval` | `10` | Migrate every this many attempts; integer, at least 0. `0` disables migration. |
-| `migration_rate` | `0.1` | Fraction of an island planned as migrants; number in `[0, 1]`. |
-| `island_elitism` | `true` | Protect each island's best evaluated member from migration. |
-| `novelty_threshold` | `0.95` | Reject when cosine similarity exceeds this; number, at least 0. Values at or above 1 accept every tie. |
-| `novelty_judge` | `false` | Let the Worker override high-similarity rejections. |
-| `bandit_epsilon` | `0.2` | Bandit mode: epsilon-greedy exploration probability; number in `[0, 1]`. |
-| `bandit_c` | `1.0` | Bandit mode: UCB1 confidence coefficient; number, at least 0. |
-| `eval_samples` | `1` | Repeated evaluations per version (avg@k); integer, at least 1. |
-| `scratchpad_every` | `0` | Summarize the island's archive every this many evaluated steps; integer, at least 0. `0` disables. |
-| `seed` | `42` | Integer seed for island, parent, operator, inspiration, migration and bandit sampling; does not control model sampling. |
-| `max_evidence_chars` | `24000` | Character budget per serialized evidence block; integer, at least 1. |
+| `max_steps` | `10` | Positive integer edit budget, including rejections. |
+| `num_islands` | `2` | Positive integer number of populations. |
+| `archive_size` | `40` | Global member capacity, a positive integer that may be less than the island count. |
+| `parent_sampling` | `weighted` | `weighted`, `power_law`, `uniform` or `best`. |
+| `parent_selection_lambda` | `10.0` | Positive sigmoid slope. |
+| `exploitation_alpha` | `1.0` | Nonnegative rank exponent. Zero gives uniform sampling. |
+| `operator_sampling` | `fixed` | Fixed probabilities or optional `bandit`. |
+| `num_top_k_inspirations` | `1` | Nonnegative count of additional top members. |
+| `num_archive_inspirations` | `1` | Nonnegative number of inspiration slots. |
+| `elite_selection_ratio` | `0.3` | Elite fraction in `[0, 1]`. |
+| `migration_interval` | `10` | Attempts between migration rounds. Zero disables migration. |
+| `migration_rate` | `0.1` | Migration fraction in `[0, 1]`. Zero disables moves. |
+| `island_elitism` | `true` | Keep the best non-seed member on its island. |
+| `novelty_threshold` | `0.95` | Nonnegative cutoff for high similarity. |
+| `novelty_judge` | `false` | Ask the Worker to review high similarity when evidence fits. |
+| `bandit_epsilon` | `0.2` | Exploration probability in `[0, 1]`. |
+| `bandit_c` | `1.0` | Nonnegative UCB exploration coefficient. |
+| `eval_samples` | `1` | Positive number of full train repetitions per version. |
+| `scratchpad_every` | `0` | Completed candidates per island per summary. Zero disables summaries. |
+| `seed` | `42` | Integer seed for algorithm sampling. Model sampling is independent. |
+| `max_evidence_chars` | `24000` | Positive character budget shared by both sides of a judge comparison. Other serialized evidence blocks use separate limits. |
 
-With N train tasks and k = `eval_samples`:
+For a completed run without retries, N train tasks, C evaluated candidates and k repetitions give **`(1 + C) × N × k` Target task executions** during search. Add one test batch after selection. Count one `worker.edit` per attempt, one `worker.ask` per actual judge call and one `worker.ask` per summary. Track model requests, tool calls and cost separately.
 
-| Stage | Target task executions |
-| --- | --- |
-| Initial version | `N * k` |
-| Each evaluated candidate | `N * k` |
-| Declined / novelty-rejected proposal | `0` |
-
-Each attempt calls `worker.edit` once. With `novelty_judge`, each
-high-similarity proposal adds one `worker.ask`. With `scratchpad_every`, every
-that many evaluated steps adds one `worker.ask`. These counts exclude the final
-test, native model/tool turns and backend retries; they count task executions,
-not API requests. Worker failures and evaluation errors propagate; there is no
-algorithm-level repair loop.
+For example, with two train tasks, three repetitions and `scratchpad_every: 2`, suppose A and B each evaluate one candidate. A then rejects an edit and evaluates one more. Four edits yield three evaluated candidates, 24 Target task executions and one summary on A after the fourth edit. With the judge disabled, that summary is the only `worker.ask`.
 
 ## Inspect an experiment
 
-`kind: evaluate` records every evaluated candidate with `per_task`, `score`,
-`samples`, `island`, `generation`, `operator`, `parent_id`, `donor_id` and
-`max_similarity`. `kind: decline` records unevaluated illegal or duplicate
-edits; `kind: novelty_reject` records proposals the gate refused, with their
-`max_similarity`. `migration` records list each move's source and destination
-island. `scratchpad` records save each summary with its island.
+Read `trajectories/` alongside `snapshots/`. Each `decision` with `kind: evaluate` includes the parent, donor, operator, island, generation, sample count, per-task means, score and `archived` status at admission. `decline` records invalid or duplicate proposals. Inspect `max_similarity`, `nearest_id`, `judge_called`, `judge_verdict` and `evidence_chars` on evaluated proposals and `novelty_reject` records. Rejections include a `problem`. Migration records identify the source and destination. Summary records include the island and its completed candidate count (`island_evaluations`).
 
-The single final `promote` record saves the selected Snapshot id, the archive,
-the island memberships, `operator_sampling`, the bandit's per-arm pulls and
-mean rewards (`null` in fixed mode), the scratchpads and the declined designs.
-Archive scores are saved measurements; they are never re-measured at selection
-time.
+The single `promote` decision carries the selected Snapshot ID, archive, island memberships, per-island evaluation counts, summaries, declined designs and operator policy. Bandit statistics are `null` in fixed mode. Recompute the selection from baseline and candidate train scores, then confirm there is one test batch after promotion.
 
 ## Source and adaptation
 
-The [implementation](../flashrsi/algorithms/shinkaevolve/__init__.py) pins
-[SakanaAI/ShinkaEvolve](https://github.com/SakanaAI/ShinkaEvolve/tree/ac57460c52b1a8311c818b87c7ab41d9e5b62d31)
-at revision `ac57460c52b1a8311c818b87c7ab41d9e5b62d31` (Apache-2.0), primarily
-`database/parents.py`, `database/islands.py`, `database/inspirations.py`,
-`core/sampler.py`, `core/novelty_judge.py` and `llm/prioritization.py`. Paper:
-[arXiv 2509.19349](https://arxiv.org/abs/2509.19349). This is a mechanism port,
-not a reproduction of the upstream experiment pipeline.
+The [FlashRSI implementation](../flashrsi/algorithms/shinkaevolve/__init__.py) follows [SakanaAI/ShinkaEvolve](https://github.com/SakanaAI/ShinkaEvolve/tree/ac57460c52b1a8311c818b87c7ab41d9e5b62d31) at `ac57460c52b1a8311c818b87c7ab41d9e5b62d31` (Apache-2.0). It uses FlashRSI Snapshots, Worker calls and Benchmark rollouts. The adaptation does not include the upstream campaign driver, resumable database or independent anti-cheat checks.
 
-- FlashRSI Snapshot/Worker/Benchmark interfaces replace the SQLite program
-  database, embedding service and campaign driver; there is no cross-process
-  resume.
-- One Worker model runs per experiment, so the default operator choice follows
-  the paper's Appendix B.2 (AIME) fixed patch-type probabilities
-  (0.6/0.3/0.1), renormalized when `cross` has no donor — the paper's
-  single-model setting. `operator_sampling: bandit` is an opt-in extension
-  that bandit-selects edit operators (`diff`/`full`/`cross`), not an ensemble
-  of LLM samplers as upstream does.
-- Novelty is cosine similarity over TF-IDF lexical feature vectors
-  (unigrams+bigrams), a documented approximation of upstream's embedding
-  cosine; no embedding model or new dependency is added. Comparison covers
-  every path where the candidate differs from any island member, so
-  crossover's parent- and donor-derived files are both visible while shared
-  scaffolding is excluded. Lexical similarity is not semantic similarity; the
-  optional LLM judge is the only semantic check, and it is a prompt
-  constraint, not an independent verifier.
-- Rejection sampling happens across attempts (each rejection consumes a step
-  and, in bandit mode, credits zero reward), not as upstream's bounded
-  within-step retry loop.
-- The opt-in bandit keeps the paper's asymmetric exponential reward and
-  adaptive normalization in linear space. Post-paper upstream additions —
-  cost-aware selection, reliability weighting, decay, log-space accumulation
-  and failure memory — are omitted.
-- Parents and inspirations respect archive membership and island separation,
-  as upstream with `enforce_island_separation`: the seed is copied into every
-  island as its own row, each island keeps its own archive view and
-  meta-scratchpad, and the global best inspires only its own island.
-  Inspirations follow upstream's composition (global best if same island,
-  `int(n * elite_ratio)` elites, random fill, top-K, worst-first) but are
-  drawn from the bounded archive rather than the full program database.
-- `migration_rate` defaults to the paper's 0.1 rather than the reference
-  code's 0.0. Migration moves members (as upstream) and protects generation-0
-  seeds and, with elitism, each island's best evaluated member.
-- The meta-scratchpad is optional and off by default; upstream refreshes it
-  every T generations.
-- No teacher model, independent anti-cheat verifier, held-out admission gate
-  or cluster scheduling. Final selection uses saved train scores only; the
-  runner's single test evaluation after promotion is the held-out measurement.
+- [Table 2 in Appendix B.2 of the ICLR 2026 paper](https://proceedings.iclr.cc/paper_files/paper/2026/file/7886b9bafe76c52fd568db10ff9772df-Paper-Conference.pdf#page=18) lists Gemini 2.5 Pro, Claude Sonnet 4 and o4-mini as proposal models for AIME, with dynamic model selection disabled. The 0.6/0.3/0.1 probabilities refer to **edit types**. FlashRSI uses one Worker. Its optional bandit selects edit operators. The paper's general bandit selects LLMs.
+- The [upstream novelty check](https://github.com/SakanaAI/ShinkaEvolve/blob/ac57460c52b1a8311c818b87c7ab41d9e5b62d31/shinka/core/novelty_judge.py#L110-L141) uses program embeddings. The local TF-IDF cosine measures lexical overlap. Semantic novelty remains uncertain. Each rejection spends one edit attempt with no automatic resampling inside that attempt.
+- The paper updates its meta-scratchpad every T generations. FlashRSI counts completed candidates per island. The AIME study evaluated each version three times on AIME 2024 and assessed generalization on other years. FlashRSI uses the configured train split for search and selection, then the configured test split for evaluation.
+
+The example illustrates the integration. Real model cost, performance gains and a complete SearchQA run require separate evidence.

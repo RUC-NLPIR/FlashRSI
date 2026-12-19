@@ -29,7 +29,7 @@ python scripts/run_experiment.py
 
 3. 编辑 `experiment.local.yaml`，分别填写 `agent.llm` 和 `algorithm.worker.llm` 的
    `model_name`、`api_key`、`base_url`。两者互不继承；同一服务也要分别配置。
-   使用自定义模型网关时填写它对应的 API 地址；使用 OpenAI 官方服务时地址可以留空。
+   SearchQA 要求显式填写 `agent.llm.base_url`，所选的模型端点须能从 Target 容器访问。
    也可以使用下文的 `FLASHRSI_AGENT_*` / `FLASHRSI_WORKER_*` 环境变量。
 4. 依次查看计划、检查准备状态、运行实验：
 
@@ -76,10 +76,11 @@ SkillOpt 使用 `num_epochs`、`batch_size` 等。AHE 必须使用 Agent Worker�
 | `benchmark.name` | [33 个注册项及对应示例](benchmark-quickstart.md) |
 
 `adas`、`darwinx`、`evo_harness`、`meta_harness`、`modular_rsi`、`rrsi`、`shinkaevolve` 和 `ahe`
-需要能编辑文件的 Worker：设置 `algorithm.worker.type: agent`，并填写 `worker.name`
-及其模型配置。入口会在安装依赖前检查 Worker 类型。新算法的完整配置见 `examples/` 同名 YAML，
-具体约束见 [ADAS](adas.md)、[DarwinX](darwinx.md)、[EvoHarness](evo-harness.md)、
-[MetaHarness](meta-harness.md)、[ModularRSI](modular-rsi.md)、[RRSI](rrsi.md)、[ShinkaEvolve](shinkaevolve.zh-CN.md)。
+需要能编辑文件的 Worker。请设置 `algorithm.worker.type: agent`，并填写 `algorithm.worker.name`
+及其模型配置。入口在安装运行期依赖之前检查 Worker 类型。具体配置见
+[ADAS](adas.md)、[DarwinX](darwinx.md)、[EvoHarness](evo-harness.md)、
+[MetaHarness](meta-harness.md)、[ModularRSI](modular-rsi.md)、[RRSI](rrsi.md)。
+
 ModularRSI 使用当前 Benchmark 的 `train` 演化，允许与 dev/test 来自同一数据集；
 train 任务 ID 必须唯一且与 dev/test 不重合。需要配置模块文件映射；可选的独立演化数据
 仍可通过 `benchmark.evolution_data_path` 等现有参数提供，见 [SWE 示例](../examples/quickstarts/modular_rsi_swe_bench.yaml)。默认采用五个运行时模块，
@@ -87,6 +88,10 @@ Claude Code 可使用 [prompt / skill / hook / tool 四扩展示例](../examples
 
 上述六个新增算法来自 FlashRSI-Lite commit `d8d5e35e77e1c0360a1df55505db3cfb2b113cd0`，
 已有六个算法保留当前项目的实现与修复。
+
+[ShinkaEvolve + SearchQA 模板](../examples/quickstarts/shinkaevolve.yaml)使用两个独立配置的 MiniAgent。
+`--plan` 会检查 Worker 类型并列出运行条件，随后在角色凭据和宿主环境校验之前返回。
+请按[本地样本预检说明](shinkaevolve.zh-CN.md)检查模型端点配置、容器和数据，预检不会验证远端凭据。
 
 例如，把 [HotpotQA + OPRO 示例](../examples/quickstarts/hotpotqa_opro.yaml)复制为同目录下的
 `examples/hotpotqa.local.yaml`，填写模型配置后运行：

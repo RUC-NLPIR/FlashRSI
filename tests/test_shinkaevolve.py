@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import math
 import os
 import random
 import subprocess
@@ -89,8 +90,9 @@ class Worker(Agent):
         return Trajectory(output=f"<DESIGN>edit {len(self.prompts)}</DESIGN>")
 
 
-def setup(monkeypatch, edits, scores, *, cls=MiniAgent, benchmark=None, replies=(),
-          **config):
+def setup(
+    monkeypatch, edits, scores, *, cls=MiniAgent, benchmark=None, replies=(), **config
+):
     counts, calls = Counter(), []
 
     async def run(self, prompt, working_dir=None):
@@ -161,14 +163,14 @@ def test_improving_candidate_promoted_on_both_harnesses(monkeypatch, tmp_path, c
     assert len(promotes) == 1 and promotes[0]["accepted"]
     assert promotes[0]["candidate_id"] == final.id
     assert records[0]["kind"] == "evaluate" and records[0]["operator"] in (
-        "diff", "full", "cross",
+        "diff",
+        "full",
+        "cross",
     )
 
 
 def test_regressing_candidate_keeps_the_seed(monkeypatch, tmp_path):
-    algo, _ = setup(
-        monkeypatch, ["BAD"], {"SEED": {"t0": 1}, "BAD": {}}
-    )
+    algo, _ = setup(monkeypatch, ["BAD"], {"SEED": {"t0": 1}, "BAD": {}})
     attach(algo, tmp_path)
     original = algo.target.snapshot
     assert asyncio.run(algo.evolve()).id == original.id
@@ -185,6 +187,75 @@ def test_repeat_scores_are_means_instead_of_best_of_k(monkeypatch):
     assert algo._archive[1]["per_task"]["t0"] == pytest.approx(2 / 3)
     assert algo._archive[1]["samples"] == 3
     assert algo._archive[1]["score"] == pytest.approx(2 / 9)
+
+
+@pytest.mark.parametrize(
+    "versions",
+    [
+        pytest.param([("00000", "11100"), ("10000", "11000")], id="tie_5"),
+        pytest.param([("10000", "11000"), ("00000", "11100")], id="tie_5_reverse"),
+        pytest.param([("100000", "111100"), ("000000", "111110")], id="tie_6"),
+        pytest.param(
+            [("000", "110", "110", "111"), ("000", "100", "111", "111")],
+            id="tie_3",
+        ),
+        pytest.param([("00000", "11100"), ("10000", "01100")], id="same_per_task"),
+        pytest.param(
+            [("00000", "00000"), ("00000", "11100"), ("10000", "01100")],
+            id="tied_candidates",
+        ),
+        pytest.param([[[0.3]] * 2, [[math.nextafter(0.3, 1.0)]] * 2], id="true_gain"),
+    ],
+)
+def test_raw_scores_control_archive_bandit_and_promotion(
+    monkeypatch, tmp_path, versions
+):
+    # Each row is one rollout. Changing the grouping must not break an exact tie.
+    repeats, size = len(versions[0]), len(versions[0][0])
+    benchmark = Scores()
+    benchmark.load()["train"] = tuple(Task(f"t{i}", f"t{i}") for i in range(size))
+    scores = {
+        name: {f"t{i}": list(map(float, column)) for i, column in enumerate(zip(*rows))}
+        for name, rows in zip(("SEED", "oak", "birch"), versions)
+    }
+    algo, calls = setup(
+        monkeypatch,
+        list(scores)[1:],
+        scores,
+        benchmark=benchmark,
+        eval_samples=repeats,
+        archive_size=1,
+        operator_sampling="bandit",
+    )
+    attach(algo, tmp_path)
+    final = asyncio.run(algo.evolve())
+    expected = [
+        math.fsum(float(v) for row in rows for v in row) / (size * repeats)
+        for rows in versions
+    ]
+    winner = expected.index(max(expected))
+    assert len(calls) == len(versions) * size * repeats
+    assert [m["score"] for m in algo._members] == expected
+    for member, by_task in zip(algo._members, scores.values(), strict=True):
+        assert member["samples"] == repeats
+        assert member["per_task"] == {t: sum(v) / repeats for t, v in by_task.items()}
+
+    *evaluations, promote = decisions(tmp_path)
+    assert [d["kind"] for d in evaluations] == ["evaluate"] * (len(versions) - 1)
+    assert [d["score"] for d in evaluations] == expected[1:]
+    assert [d["archived"] for d in evaluations] == [
+        i == winner for i in range(1, len(versions))
+    ]
+    assert promote["kind"] == "promote" and promote["accepted"] == (winner != 0)
+    assert final.id == promote["candidate_id"] == algo._members[winner]["snapshot_id"]
+    assert promote["score"] == expected[winner]
+    assert [m["snapshot_id"] for m in promote["archive"]] == [final.id]
+    bandit = promote["bandit"]
+    assert sum(bandit["pulls"].values()) == len(evaluations)
+    assert bandit["max_reward"] == math.expm1(expected[winner] - expected[0])
+    # Each attempt here samples a fresh arm, including the second tied candidate.
+    if winner != len(versions) - 1:
+        assert bandit["mean_reward"][evaluations[-1]["operator"]] == 0
 
 
 @pytest.mark.parametrize(
@@ -214,7 +285,9 @@ def test_duplicate_files_are_declined_despite_different_snapshot_ids(monkeypatch
 
 def test_every_attempt_credits_the_bandit_exactly_once(monkeypatch, tmp_path):
     algo, _ = setup(
-        monkeypatch, [{}, "GOOD", "GOOD"], {"GOOD": {"t0": 1}},
+        monkeypatch,
+        [{}, "GOOD", "GOOD"],
+        {"GOOD": {"t0": 1}},
         operator_sampling="bandit",
     )
     attach(algo, tmp_path)
@@ -302,6 +375,8 @@ def test_crossover_reads_a_real_donor_checkout(monkeypatch, tmp_path):
     assert algo.worker.checkouts[0] == "A"
     assert candidate.parent_id == made[0].id
     assert candidate.files[path].content == b"CROSS"
+    assert made[1].files[path].content == b"B"
+    assert set(candidate.files) == set(made[0].files)
     assert not any(p.startswith("checkout-") for p in candidate.files)
     assert not list((tmp_path / "working").iterdir())
 
@@ -310,8 +385,9 @@ def test_first_proposal_has_no_donor_and_no_cross_arm(monkeypatch):
     algo, _ = setup(monkeypatch, ["A", "B"], {"A": {"t0": 1}})
     asyncio.run(algo.evolve())
     assert not algo.worker.prompts[0].startswith("[ShinkaEvolve: cross]")
-    assert "CROSSOVER INPUT (empty unless the operator is cross):\n[]" in (
-        algo.worker.prompts[0]
+    assert (
+        "CROSSOVER INPUT (empty unless the operator is cross):\n[]"
+        in (algo.worker.prompts[0])
     )
 
 
@@ -376,8 +452,11 @@ def test_scratchpad_summaries_reach_later_prompts(monkeypatch, tmp_path):
 
 def test_seeded_runs_reproduce_the_same_search(monkeypatch):
     config = dict(
-        num_islands=2, parent_sampling="weighted", migration_interval=1,
-        migration_rate=0.5, seed=11,
+        num_islands=2,
+        parent_sampling="weighted",
+        migration_interval=1,
+        migration_rate=0.5,
+        seed=11,
     )
     edits = ["A", "B", "C", "D"]
     scores = {"A": {"t0": 1}, "B": {"t1": 1}, "C": {"t2": 1}, "D": {"t0": 1, "t1": 1}}
@@ -584,20 +663,28 @@ def test_weighted_sampling_penalizes_overused_parents():
 
 
 def test_inspirations_exclude_the_parent_and_repeat_no_member():
-    members = [seed_member(name, score, {}, 1) for name, score in
-               (("seed", 0.0), ("a", 0.8), ("b", 0.4), ("c", 0.6))]
+    members = [
+        seed_member(name, score, {}, 1)
+        for name, score in (("seed", 0.0), ("a", 0.8), ("b", 0.4), ("c", 0.6))
+    ]
     rng = random.Random(2)
     picked = inspirations(
-        members, members[1], rng, top_k=2, archive_n=2, elite_ratio=0.3,
+        members,
+        members[1],
+        rng,
+        top_k=2,
+        archive_n=2,
+        elite_ratio=0.3,
         best=max(members, key=lambda m: m["score"]),
     )
     ids = [m["snapshot_id"] for m in picked]
     assert "a" not in ids and len(ids) == len(set(ids)) == 3
     scores = [m["score"] for m in picked]
     assert scores == sorted(scores)  # worst first, best last, as upstream
-    assert inspirations(
-        members, members[1], rng, top_k=0, archive_n=0, elite_ratio=0.3
-    ) == []
+    assert (
+        inspirations(members, members[1], rng, top_k=0, archive_n=0, elite_ratio=0.3)
+        == []
+    )
     only_parent = inspirations(
         members[:1], members[0], rng, top_k=1, archive_n=1, elite_ratio=0.3
     )
@@ -606,8 +693,11 @@ def test_inspirations_exclude_the_parent_and_repeat_no_member():
 
 def test_migration_protects_seeds_and_elites_and_plans_before_moving():
     def member(name, island, generation, score):
-        return {**seed_member(name, score, {}, 1),
-                "island": island, "generation": generation}
+        return {
+            **seed_member(name, score, {}, 1),
+            "island": island,
+            "generation": generation,
+        }
 
     seed0, seed1 = member("s0", 0, 0, 0.0), member("s1", 1, 0, 0.0)
     elite = member("elite", 0, 1, 0.9)
@@ -643,10 +733,10 @@ def test_archive_yields_the_worst_seat_only_to_a_strictly_better_member():
     assert [m["snapshot_id"] for m in archive] == ["seed", "a"]
     assert not archive_add(archive, seed_member("tie", 0.0, {}, 1), capacity=2)
     assert archive_add(archive, seed_member("mid", 0.25, {}, 1), capacity=2)
-    assert [m["snapshot_id"] for m in archive] == ["mid", "a"]
+    assert [m["snapshot_id"] for m in archive] == ["a", "mid"]
     assert not archive_add(archive, seed_member("worse", 0.1, {}, 1), capacity=2)
     assert archive_add(archive, seed_member("top", 0.75, {}, 1), capacity=2)
-    assert [m["snapshot_id"] for m in archive] == ["top", "a"]
+    assert [m["snapshot_id"] for m in archive] == ["a", "top"]
 
 
 def test_fixed_operator_probabilities_match_the_paper():
@@ -663,13 +753,14 @@ def test_fixed_operator_probabilities_match_the_paper():
     # Without a donor the cross arm is unavailable and the rest renormalize.
     pair = ["diff", "full"]
     draws = Counter(
-        pair[weighted_choice(rng, [EDIT_PROBS[op] for op in pair])]
-        for _ in range(6000)
+        pair[weighted_choice(rng, [EDIT_PROBS[op] for op in pair])] for _ in range(6000)
     )
     assert abs(draws["diff"] / 6000 - 2 / 3) < 0.03
 
 
-def test_default_operator_sampling_is_fixed_and_records_no_bandit(monkeypatch, tmp_path):
+def test_default_operator_sampling_is_fixed_and_records_no_bandit(
+    monkeypatch, tmp_path
+):
     algo, _ = setup(monkeypatch, ["GOOD"], {"GOOD": {"t0": 1}})
     attach(algo, tmp_path)
     asyncio.run(algo.evolve())
@@ -695,13 +786,17 @@ def test_parent_sampling_respects_archive_membership():
         }
         assert picks <= {"seed", "kept"}
     # Without the archive join the evicted member would win "best".
-    assert sample_parent(members, "best", rng, lam=10.0, alpha=1.0)[
-        "snapshot_id"
-    ] == "evicted"
+    assert (
+        sample_parent(members, "best", rng, lam=10.0, alpha=1.0)["snapshot_id"]
+        == "evicted"
+    )
     # An island with no archived member falls back to the whole island.
-    assert sample_parent(members, "best", rng, lam=10.0, alpha=1.0, archive=[])[
-        "snapshot_id"
-    ] == "evicted"
+    assert (
+        sample_parent(members, "best", rng, lam=10.0, alpha=1.0, archive=[])[
+            "snapshot_id"
+        ]
+        == "evicted"
+    )
 
 
 def test_evicted_seed_stops_being_a_parent(monkeypatch, tmp_path):
@@ -789,7 +884,9 @@ def test_crossover_combining_parent_and_donor_files_passes_novelty(
     donor_system = (
         "rewrite the solver loop\nenumerate cases exhaustively\ncheck edge conditions"
     )
-    donor_skill = "lookup table skill\nretrieve cached formulas\napply algebraic identities"
+    donor_skill = (
+        "lookup table skill\nretrieve cached formulas\napply algebraic identities"
+    )
     edits = [
         {"prompts/system.md": parent_system},
         {"prompts/system.md": donor_system, "skills/extra.md": donor_skill},
@@ -835,9 +932,13 @@ def test_crossover_combining_parent_and_donor_files_passes_novelty(
     donor = algo._snapshots[records[1]["snapshot_id"]][0]
     old_paths = tuple(parent.changed_paths(final))
     assert old_paths == ("skills/extra.md",)
-    assert similarity(
-        algo._edit_text(final, old_paths), algo._edit_text(donor, old_paths)
-    ) == 1.0
+    assert (
+        similarity(
+            final.files[old_paths[0]].content.decode(),
+            donor.files[old_paths[0]].content.decode(),
+        )
+        == 1.0
+    )
 
 
 def test_launcher_imports_without_rank_bm25(tmp_path):

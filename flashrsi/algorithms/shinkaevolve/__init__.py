@@ -21,7 +21,7 @@ from statistics import mean
 from flashrsi.algorithms import _replies
 from flashrsi.algorithms.shinkaevolve import _prompts as prompts
 from flashrsi.algorithms.shinkaevolve._bandit import OperatorBandit
-from flashrsi.algorithms.shinkaevolve._novelty import max_similarity
+from flashrsi.algorithms.shinkaevolve._novelty import judge_evidence, nearest_member
 from flashrsi.algorithms.shinkaevolve._population import (
     archive_add,
     inspirations,
@@ -41,15 +41,15 @@ class ShinkaEvolve(Algorithm):
     """Island populations evolve under sampled operators and a novelty gate.
 
     Every proposal is screened for novelty against its island before any
-    evaluation is spent on it; evaluated candidates join their island and a
-    bounded archive, and islands exchange members periodically. Parents and
-    inspirations are drawn from the island's archived members, and each island
-    keeps its own archive view and meta-scratchpad. The final choice is the
-    best saved train score over every evaluated version.
+    evaluation is spent on it. Evaluated candidates join their island and
+    compete for a seat in the shared archive. Islands exchange members, but
+    keep their own meta-scratchpads. The highest saved train mean wins.
     """
 
     name = "shinkaevolve"
-    description = "Evolve harnesses with sampled operators, novelty rejection, and islands."
+    description = (
+        "Evolve harnesses with sampled operators, novelty rejection, and islands."
+    )
     evolve_scope = {"*"}
     observation_scope = {"*"}
     _defaults = {
@@ -102,10 +102,9 @@ class ShinkaEvolve(Algorithm):
     async def evolve(self) -> Snapshot:
         current, train = self.target.snapshot, self.benchmark.train
         rng = random.Random(self.config.seed)
-        scores, trials = await self._measure(
+        seed_score, scores, trials = await self._measure(
             current, train, "baseline", self.config.eval_samples
         )
-        seed_score = mean(r.score for r in trials)
         seed = seed_member(current.id, seed_score, scores, len(trials))
         # Native objects stay native; member rows can go straight to prompts/logs.
         self._snapshots = {current.id: (current, trials)}
@@ -114,9 +113,12 @@ class ShinkaEvolve(Algorithm):
         seeds = [{**seed, "island": i} for i in range(self.config.num_islands)]
         self._members = list(seeds)
         self._islands = [[member] for member in seeds]
-        self._archive = list(seeds)
+        self._archive = []
+        for member in seeds:
+            archive_add(self._archive, member, self.config.archive_size)
         self._declined = []
-        # Each island keeps its own meta-scratchpad; no cross-island leakage.
+        # Migration moves members, but leaves completed evaluations at their origin.
+        evaluations = [[] for _ in seeds]
         self._scratchpads = [[] for _ in range(self.config.num_islands)]
         scratchpads = [""] * self.config.num_islands
         bandit = (
@@ -178,48 +180,33 @@ class ShinkaEvolve(Algorithm):
             if candidate is None:
                 if bandit is not None:
                     bandit.update(operator, 0.0, baseline)
-                self._reject(step, "decline", parent, donor, operator, island_idx,
-                             problem=problem)
+                self._reject(
+                    step,
+                    "decline",
+                    parent,
+                    donor,
+                    operator,
+                    island_idx,
+                    problem=problem,
+                )
                 continue
 
-            # Novelty covers every path where the candidate differs from any
-            # island member, so a crossover's parent- and donor-derived files
-            # are both visible; scaffolding shared by the whole island is not
-            # compared at all.
-            member_snapshots = [
-                self._snapshots[m["snapshot_id"]][0] for m in island
-            ]
-            paths = tuple(
-                sorted(
-                    {
-                        path
-                        for snapshot in member_snapshots
-                        for path in snapshot.changed_paths(candidate)
-                    }
+            novelty = await self._screen(candidate, island)
+            if "problem" in novelty:
+                if bandit is not None:
+                    bandit.update(operator, 0.0, baseline)
+                self._reject(
+                    step,
+                    "novelty_reject",
+                    parent,
+                    donor,
+                    operator,
+                    island_idx,
+                    **novelty,
                 )
-            )
-            text = self._edit_text(candidate, paths)
-            island_texts = [
-                self._edit_text(snapshot, paths) for snapshot in member_snapshots
-            ]
-            similarity, nearest = max_similarity(text, island_texts)
-            if similarity > self.config.novelty_threshold:
-                novel = False
-                if self.config.novelty_judge:
-                    reply = await self.worker.ask(
-                        prompts.JUDGE.format(
-                            existing=island_texts[nearest], proposed=text
-                        )
-                    )
-                    novel = reply.strip().upper().startswith(("NOVEL", "**NOVEL**"))
-                if not novel:
-                    if bandit is not None:
-                        bandit.update(operator, 0.0, baseline)
-                    self._reject(step, "novelty_reject", parent, donor, operator,
-                                 island_idx, max_similarity=similarity)
-                    continue
+                continue
 
-            scores, trials = await self._measure(
+            score, scores, trials = await self._measure(
                 candidate, train, "candidate", self.config.eval_samples
             )
             member = {
@@ -228,28 +215,37 @@ class ShinkaEvolve(Algorithm):
                 "donor_id": donor["snapshot_id"] if donor else None,
                 "account": account,
                 "per_task": scores,
-                "score": mean(r.score for r in trials),
+                "score": score,
                 "samples": len(trials),
                 "island": island_idx,
                 "generation": parent["generation"] + 1,
                 "operator": operator,
                 "offspring": 0,
-                "max_similarity": similarity,
+                **novelty,
             }
             parent["offspring"] += 1
             self._snapshots[candidate.id] = (candidate, trials)
             self._members.append(member)
             island.append(member)
-            archive_add(self._archive, member, self.config.archive_size)
+            archived = archive_add(self._archive, member, self.config.archive_size)
             if bandit is not None:
                 bandit.update(operator, member["score"], baseline)
-            self._record("decision", {"kind": "evaluate", "step": step, **member})
+            decision = {
+                "kind": "evaluate",
+                "step": step,
+                "archived": archived,
+                **member,
+            }
+            self._record("decision", decision)
+            local = evaluations[island_idx]
+            local.append(decision)
 
             every = self.config.scratchpad_every
-            if every and (step + 1) % every == 0:
+            if every and len(local) % every == 0:
+                evidence = self._island_archive(island_idx) or reversed(local[-every:])
                 reply = await self.worker.ask(
                     prompts.SCRATCHPAD.format(
-                        archive=self._evidence(self._island_archive(island_idx)),
+                        archive=self._evidence(evidence),
                         scratchpad=scratchpads[island_idx] or "(empty)",
                     )
                 )
@@ -258,6 +254,7 @@ class ShinkaEvolve(Algorithm):
                     {
                         "step": step,
                         "island": island_idx,
+                        "island_evaluations": len(local),
                         "scratchpad": scratchpads[island_idx],
                     }
                 )
@@ -269,15 +266,12 @@ class ShinkaEvolve(Algorithm):
             self._snapshots[best["snapshot_id"]][0],
             score=best["score"],
             archive=self._archive,
-            islands=[
-                [m["snapshot_id"] for m in island] for island in self._islands
-            ],
+            island_evaluations=[len(local) for local in evaluations],
+            islands=[[m["snapshot_id"] for m in island] for island in self._islands],
             operator_sampling=self.config.operator_sampling,
             bandit=bandit.state() if bandit is not None else None,
             scratchpads=[
-                record
-                for per_island in self._scratchpads
-                for record in per_island
+                record for per_island in self._scratchpads for record in per_island
             ],
             declined_designs=self._declined,
         )
@@ -301,17 +295,36 @@ class ShinkaEvolve(Algorithm):
         self._declined.append(details)
         self._record("decision", details)
 
-    def _edit_text(self, snapshot: Snapshot, paths: tuple[str, ...]) -> str:
-        parts = []
-        for path in paths:
-            entry = snapshot.files.get(path)
-            if entry is None:
-                continue
-            try:
-                parts.append(f"{path}\n{entry.content.decode('utf-8')}")
-            except UnicodeDecodeError:
-                continue
-        return "\n".join(parts)
+    async def _screen(self, candidate, island):
+        similarity, nearest = nearest_member(
+            candidate, [self._snapshots[m["snapshot_id"]][0] for m in island]
+        )
+        result = {
+            "max_similarity": similarity,
+            "nearest_id": nearest.id,
+            "judge_called": False,
+            "judge_verdict": None,
+            "evidence_chars": 0,
+        }
+        if similarity <= self.config.novelty_threshold:
+            return result
+        if not self.config.novelty_judge:
+            return {**result, "problem": "above threshold, judge disabled"}
+        evidence = judge_evidence(
+            nearest, candidate, self.config.max_evidence_chars, self._runtime_secrets()
+        )
+        if not evidence:
+            return {**result, "problem": "insufficient evidence"}
+        reply = await self.worker.ask(prompts.JUDGE.format(evidence=evidence))
+        verdict = prompts.verdict(reply)
+        result.update(
+            judge_called=True, judge_verdict=verdict, evidence_chars=len(evidence)
+        )
+        if verdict != "NOVEL":
+            result["problem"] = (
+                "invalid judge reply" if verdict == "invalid" else "not novel"
+            )
+        return result
 
     async def _measure(self, snapshot, tasks, label, samples):
         """Repeat framework evaluations; keep their native Results for evidence."""
@@ -320,9 +333,10 @@ class ShinkaEvolve(Algorithm):
         ]
         if any(not 0 <= score <= 1 for r in trials for score in r.per_task.values()):
             raise ValueError("ShinkaEvolve requires primary metric scores in [0, 1]")
-        return {
-            t: mean(r.per_task[t] for r in trials) for t in trials[0].per_task
-        }, trials
+        # Averaging rounded rollout means can turn a tie into a positive reward.
+        score = mean(value for trial in trials for value in trial.per_task.values())
+        per_task = {t: mean(r.per_task[t] for r in trials) for t in trials[0].per_task}
+        return score, per_task, trials
 
     async def _propose(self, parent, donor, ideas, operator, island_idx, scratchpad):
         primary, trials = self._snapshots[parent["snapshot_id"]]

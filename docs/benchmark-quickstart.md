@@ -26,7 +26,7 @@ SearchQA、MuSiQue、TriviaQA、NQ、2WikiMultiHopQA、MATH、AIME、BBEH、Supe
 | Working / Tool Use | `spreadsheetbench` | [spreadsheetbench_opro.yaml](../examples/quickstarts/spreadsheetbench_opro.yaml) | Docker + Harbor + LibreOffice；V1，多案例独立运行后按指令汇总 |
 | Working / Tool Use | `spreadsheetbench2` | [spreadsheetbench2_opro.yaml](../examples/quickstarts/spreadsheetbench2_opro.yaml) | Docker + Harbor + LibreOffice，支持[Verified 和原版](coding-working-benchmarks.md#spreadsheetbench-2-verified)，不含 Visualization |
 | Search / QA | `gisa` | [gisa_opro.yaml](../examples/quickstarts/gisa_opro.yaml) | Docker；搜索服务；官方结构化答案评分，无需 Judge 模型 |
-| Search / QA | `searchqa` | [searchqa_skillopt.yaml](../examples/searchqa_skillopt.yaml) | 官方数据首次下载较大；可先跑附带 12 题 quickstart |
+| Search / QA | `searchqa` | [searchqa_skillopt.yaml](../examples/searchqa_skillopt.yaml) · [shinkaevolve.yaml](../examples/quickstarts/shinkaevolve.yaml) | 官方数据首次下载较大；可先跑附带 12 题 quickstart |
 | Search / QA | `hotpotqa` | [hotpotqa_opro.yaml](../examples/quickstarts/hotpotqa_opro.yaml) | 本地或原生数据；按示例设置实验划分 |
 | Search / QA | `twowiki_multihopqa` | [twowiki_multihopqa_opro.yaml](../examples/quickstarts/twowiki_multihopqa_opro.yaml) | 本地或原生数据；按示例设置实验划分 |
 | Search / QA | `musique` | [modular_rsi_musique.yaml](../examples/quickstarts/modular_rsi_musique.yaml) | 本地或原生数据；按示例设置实验划分 |

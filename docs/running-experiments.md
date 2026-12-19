@@ -33,8 +33,9 @@ The editable scope follows the [resources declared by each harness](../README.md
 
 - Evo-Harness needs native directory-based skill discovery and loading; see its [implementation notes](evo-harness.md).
 - ModularRSI needs module file mappings. It can evolve on the benchmark's train split; train task IDs must be unique and disjoint from dev/test. Separate evolution data is optional. See [module and data configuration](modular-rsi.md) and the [Claude Code extension example](../examples/modular_rsi_claude_code.yaml).
+- [ShinkaEvolve](shinkaevolve.md) uses a file-editing Worker and selects on train. The [SearchQA template](../examples/quickstarts/shinkaevolve.yaml) requires an explicit `agent.llm.base_url` reachable from the Target container.
 
-Other method notes: [ACE](ace.md), [AHE](ahe.md), [ADAS](adas.md), [DarwinX](darwinx.md), [Meta-Harness](meta-harness.md), [RRSI](rrsi.md), [Arbor](arbor.md), and [ShinkaEvolve](shinkaevolve.md).
+Other method notes: [ACE](ace.md), [AHE](ahe.md), [ADAS](adas.md), [DarwinX](darwinx.md), [Meta-Harness](meta-harness.md), [RRSI](rrsi.md), and [Arbor](arbor.md).
 
 ## Choose a benchmark
 
