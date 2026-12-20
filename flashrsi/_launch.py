@@ -77,6 +77,7 @@ _AGENT_EXTRAS = {
 }
 _EDITING_ALGORITHMS = {
     "ahe",
+    "aide2",
     "adas",
     "darwinx",
     "evo_harness",

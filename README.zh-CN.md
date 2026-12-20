@@ -7,7 +7,7 @@
 <p align="center"><i>一键在不同 Agent 与任务上复现、比较和开发 RSI 方法。</i></p>
 
 <p align="center">
-  FlashRSI 集成 <b>15 种 RSI 算法</b>、<b>33 个 benchmark</b> 和 <b>8 个 harness</b>（MiniAgent、Claude Code、Codex、Pi、Hermes、OpenClaw、OpenCode、JiuwenSwarm），用于复现、比较和开发 Agent 自我改进方法。
+  FlashRSI 集成 <b>16 种 RSI 算法</b>、<b>33 个 benchmark</b> 和 <b>8 个 harness</b>（MiniAgent、Claude Code、Codex、Pi、Hermes、OpenClaw、OpenCode、JiuwenSwarm），用于复现、比较和开发 Agent 自我改进方法。
 </p>
 
 <p align="center">
@@ -71,9 +71,9 @@
 
 - 🧩 **可配置实验框架。** 在同一个 YAML/CLI 实验中组合 RSI 算法、Target harness、Worker、benchmark
   和各自的模型配置；资源范围与执行角色可以直接切换。
-- 🧪 **33 个 Benchmark 与 15 种 RSI 方法。** 覆盖问答、推理、数学、代码、网页研究、文档、工具调用
+- 🧪 **33 个 Benchmark 与 16 种 RSI 方法。** 覆盖问答、推理、数学、代码、网页研究、文档、工具调用
   和交互任务，提供 **32 个套件的 38 份 Hugging Face 固定配置**，以及 OPRO、GEPA、EvoPrompt、ACE、
-  SkillOpt、SkillAdam、Evo-Harness、AHE、ADAS、DarwinX、Meta-Harness、ModularRSI、RRSI、Arbor、ShinkaEvolve 的可运行适配。
+  SkillOpt、SkillAdam、Evo-Harness、AHE、ADAS、DarwinX、Meta-Harness、AIDE²、ModularRSI、RRSI、Arbor、ShinkaEvolve 的可运行适配。
 - 🧠 **原生 Harness 与可复现证据。** 支持 MiniAgent、Claude Code、Codex、Pi、Hermes、OpenClaw、OpenCode 和 JiuwenSwarm，将 prompts、skills、工具、
   配置、hooks、plugins、memory 与 runtime 资源纳入版本化 Snapshot；每次运行集中保存候选版本、轨迹、
   指标、用量和任务产物。
@@ -147,7 +147,7 @@ flashrsi run --config examples/quickstart.yaml
 
 ## 支持的算法
 
-FlashRSI 目前实现 15 种 RSI 方法：
+FlashRSI 目前实现以下 16 种 RSI 方法。
 
 | 方法 | Scope | 搜索组织 | 使用的反馈 |
 | --- | --- | --- | --- |
@@ -160,6 +160,7 @@ FlashRSI 目前实现 15 种 RSI 方法：
 | [ACE](https://arxiv.org/abs/2510.04618) | 上下文演化 | Playbook 积累 | 任务反馈、反思 |
 | [AHE](https://arxiv.org/abs/2604.25850) | 迭代式 Harness 优化 | 连续编辑 | 轨迹、诊断、编辑审计 |
 | [Meta-Harness](https://arxiv.org/abs/2603.28052) | 迭代式 Harness 优化 | 基于文件的历史 | 代码、分数、轨迹 |
+| [AIDE²](https://arxiv.org/abs/2609.26457v1) | Harness 源码 | 固定 Worker 改写当前最优版本 | dev 重复评估的私有平均分 |
 | [RRSI](https://arxiv.org/abs/2609.24972) | 迭代式 Harness 优化 | 历史引导的修订 | 轨迹、分数、Token 成本 |
 | [ADAS](https://arxiv.org/abs/2408.08435) | 归档搜索 | 设计归档 | 设计记录、开发集分数 |
 | [DarwinX](https://arxiv.org/abs/2608.07545) | 分支演化 | 分支与重组 | 重复结果、轨迹 |
@@ -176,6 +177,8 @@ SkillOpt 的快慢更新、选优规则和参数预算见 [SkillOpt 使用说明
 经验积累方法见 [ACE](docs/ace.zh-CN.md) 的 playbook 策展与 offline/online 选优，以及 [Evo-Harness](docs/evo-harness.zh-CN.md) 的任务流原生技能编译。
 
 目录编辑方法见 [AHE](docs/ahe.zh-CN.md)、[ADAS](docs/adas.zh-CN.md) 和 [Meta-Harness](docs/meta-harness.zh-CN.md)，分别说明编辑基线、证据来源与最终选择规则。
+
+[AIDE²](docs/aide2.zh-CN.md) 按论文适配。源码仓库中的[离线调度示例](examples/aide2_minimal.py)展示了 Target 如何依据公开反馈选择每题的提交解，以及外层如何依据私有评分选择 harness 版本。
 
 带能力保留约束的分支搜索见 [DarwinX](docs/darwinx.zh-CN.md)，介绍 train 重复评估、互补重组，以及准入与最终选中的区别。
 

@@ -1,6 +1,6 @@
 # Algorithm inventory
 
-The [runner registry](../../flashrsi/runner.py) contains 15 methods. The resource and selection columns describe their FlashRSI implementations. Each guide documents configuration and any differences from upstream.
+The [runner registry](../../flashrsi/runner.py) contains 16 methods. The resource and selection columns describe their FlashRSI implementations. Each guide documents configuration and any differences from upstream.
 
 | Method | Editable resource | Feedback and selection | Worker |
 | --- | --- | --- | --- |
@@ -15,6 +15,7 @@ The [runner registry](../../flashrsi/runner.py) contains 15 methods. The resourc
 | [ADAS](../adas.md) | Harness resources | Archive measured designs and select the best dev candidate. | File editing |
 | [DarwinX](../darwinx.md) | Harness resources | Screen and confirm branches, then evaluate complementary recombinations. | File editing |
 | [Meta-Harness](../meta-harness.md) | Harness resources | Use historical sources, traces, and scores to propose edits and select on dev. | File editing |
+| [AIDE²](../aide2.md) | Harness `code` | Rewrite the best version and require a strict gain in mean private grade across repeated dev runs. | File editing |
 | [ModularRSI](../modular-rsi.md) | Declared modules | Evolve module branches and integrate them through review and execution gates. | File editing |
 | [RRSI](../rrsi.md) | Harness resources | Diagnose recurring failures and admit revisions using score and cost gates. | File editing |
 | [Arbor](../arbor.md) | Harness resources | Explore a hypothesis tree and synthesize findings from measured branches. | File editing |

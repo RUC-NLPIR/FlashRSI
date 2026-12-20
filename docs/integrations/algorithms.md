@@ -32,6 +32,7 @@ These methods edit a broader resource scope. Start from their own configurations
 | ADAS | A design archive; retains proposals and selects the best. | [Guide](../adas.md) · [中文](../adas.zh-CN.md) · [YAML](../../examples/quickstarts/adas.yaml) |
 | DarwinX | Repeated train screening/confirmation; preservation gates and complementary recombination. | [Guide](../darwinx.md) · [中文](../darwinx.zh-CN.md) · [YAML](../../examples/quickstarts/darwinx.yaml) |
 | Meta-Harness | File-based history of code, scores, and traces. | [Guide](../meta-harness.md) · [中文](../meta-harness.zh-CN.md) · [YAML](../../examples/quickstarts/meta_harness.yaml) |
+| AIDE² | A fixed Worker rewrites the best harness code. The Target selects one submission per task. | [Paper-based adaptation](../aide2.md) · [中文](../aide2.zh-CN.md) · [SWE-bench YAML](../../examples/quickstarts/aide2_swe_bench.yaml) |
 | ModularRSI | Independent module branches and integration, admitted by review/execution gates rather than score gains. | [Guide](../modular-rsi.md) · [中文](../modular-rsi.zh-CN.md) · [YAML](../../examples/modular_rsi.yaml) |
 | RRSI | History-guided revisions with score/cost admission; returns the last accepted version. | [Guide](../rrsi.md) · [中文](../rrsi.zh-CN.md) · [YAML](../../examples/quickstarts/rrsi.yaml) |
 | Arbor | Hypothesis-tree planning; experiments start from the selected trunk and require strict dev gains for adoption. | [Guide](../arbor.md) · [中文](../arbor.zh-CN.md) · [YAML](../../examples/quickstarts/arbor.yaml) |
@@ -39,13 +40,14 @@ These methods edit a broader resource scope. Start from their own configurations
 
 ## Match the Worker to the method
 
-These four methods differ in the version they edit and how they select the final version.
+These five methods differ in the version they edit and how they select the final version.
 
 | Method | Editing base | Search evidence | Adoption and final selection |
 | --- | --- | --- | --- |
 | AHE | Current retained version | Train traces, optional debugger, previous verdicts | Keep every valid evaluated edit for continued exploration; finally return the earliest dev-best version among the seed and all retained edits. |
 | ADAS | Current best-dev version | Design descriptions and dev scores, bounded in the prompt | Retain all measured designs in the archive; strictly higher dev changes best; promote best at the end. |
 | Meta-Harness | Initial seed; Worker may copy any historical version | Historical source and full recorded dev/Worker traces in files | Retain all measured versions; strictly higher dev changes best; promote best at the end. |
+| AIDE² | Current best version, edits limited to `code` | Aggregate grades and a bounded history of changes and decisions | Replace the parent only if the mean private grade improves over repeated runs on the same dev tasks. |
 | ShinkaEvolve | Parent sampled from one island | Parent train traces, island archive, inspirations and optional summary | Keep all evaluated versions eligible, even after archive eviction. Select the earliest top train mean once. |
 
 These are local implementation rules, not claims of complete upstream reproduction. ADAS still has an unpinned upstream revision; the method pages state other adaptation limits.
@@ -56,7 +58,7 @@ These are local implementation rules, not claims of complete upstream reproducti
 
 ## Interpret results
 
-The fifteen implementations adapt methods to FlashRSI's resource and evaluation interfaces. Registration is a configuration entry point; consult each guide's migration notes for differences from the original method and supported capabilities.
+The sixteen implementations adapt methods to FlashRSI's resource and evaluation interfaces. Registration makes a method selectable in the configuration. Consult each guide for supported capabilities and differences from the original method.
 
 The [overall results](../../README.md#overall-results) compare methods using DeepSeek-V4.1-Flash as Target and DeepSeek-V4-Pro as Worker. See the [experiment protocol](../experiments/protocol.md) for model aliases, SearchQA output limits and metadata corrections.
 

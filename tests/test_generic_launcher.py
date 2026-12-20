@@ -14,7 +14,7 @@ from unittest.mock import AsyncMock, patch
 
 import yaml
 
-from flashrsi import _launch, _startup
+from flashrsi import _launch, _startup, algorithms
 from flashrsi.config import load_config
 from flashrsi.runner import _AGENTS, _ALGORITHMS, _BENCHMARKS
 from scripts import run_experiment as launcher
@@ -80,6 +80,7 @@ class GenericLauncherTests(unittest.TestCase):
                         if algorithm
                         in {
                             "ahe",
+                            "aide2",
                             "arbor",
                             "adas",
                             "darwinx",
@@ -104,6 +105,11 @@ class GenericLauncherTests(unittest.TestCase):
         for cfg in (config(algorithm="unknown"), config(algorithm="ahe")):
             with self.assertRaises(ValueError):
                 _launch._plan(cfg)
+
+    def test_aide2_requires_an_editing_worker_before_install(self):
+        self.assertIs(_ALGORITHMS["aide2"], algorithms.AIDE2)
+        with self.assertRaisesRegex(ValueError, "aide2 requires algorithm.worker.type"):
+            _launch._plan(config(algorithm="aide2"))
 
     def test_shinkaevolve_requires_an_editing_worker_before_install(self):
         path = launcher.ROOT / "examples/quickstarts/shinkaevolve.yaml"

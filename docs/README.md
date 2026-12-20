@@ -122,7 +122,7 @@ See [Usage guide](usage.md) for the complete configuration examples and Python A
 
 ### Algorithms
 
-FlashRSI currently registers fifteen method adaptations. The shared runner supplies Snapshot checkout,
+FlashRSI currently registers sixteen method adaptations. The shared runner supplies Snapshot checkout,
 rollout, scoring, and records; each algorithm keeps its own proposal, feedback, selection, and adoption
 policy.
 
@@ -139,6 +139,7 @@ policy.
 | ADAS | Harness resources | Design archive | [ADAS](adas.md) · [中文](adas.zh-CN.md) |
 | DarwinX | Harness resources | Branches and recombination | [DarwinX](darwinx.md) · [中文](darwinx.zh-CN.md) |
 | Meta-Harness | Harness resources | File-based history | [Meta-Harness](meta-harness.md) · [中文](meta-harness.zh-CN.md) |
+| AIDE² | Harness code | Rewrite the best version and compare repeated dev scores | [Paper-based adaptation](aide2.md) · [中文](aide2.zh-CN.md) · [Configuration](../examples/quickstarts/aide2_swe_bench.yaml) |
 | ModularRSI | Modules and harness resources | Branch integration | [ModularRSI](modular-rsi.md) · [中文](modular-rsi.zh-CN.md) |
 | RRSI | Harness resources | Reliability and cost admission | [RRSI](rrsi.md) · [中文](rrsi.zh-CN.md) |
 | Arbor | Harness resources | Hypothesis tree and propagated insights | [Arbor](arbor.md) · [中文](arbor.zh-CN.md) |

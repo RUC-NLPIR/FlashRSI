@@ -7,7 +7,7 @@
 <p align="center"><i>One click to reproduce, compare, and develop RSI methods across agents and tasks.</i></p>
 
 <p align="center">
-  FlashRSI provides one experiment interface for <b>15 RSI algorithms</b>, <b>33 benchmarks</b>, and <b>8 harness integrations</b>:
+  FlashRSI provides one experiment interface for <b>16 RSI algorithms</b>, <b>33 benchmarks</b>, and <b>8 harness integrations</b> covering
   MiniAgent, Claude Code, Codex, Pi, Hermes, OpenClaw, OpenCode, and JiuwenSwarm. Each run records the resources that changed,
   trajectories that produced the score, and the Snapshot selected at the end.
 </p>
@@ -75,10 +75,10 @@
 - 🧩 **Configurable Experiment Framework**: Combines an RSI method, Target harness, Worker, benchmark,
   and independent model settings in one YAML/CLI experiment. Resource scopes and execution roles can
   change without writing a new runner.
-- 🧪 **33 Benchmarks and 15 RSI Methods**: Covers question answering, reasoning, mathematics, coding,
+- 🧪 **33 Benchmarks and 16 RSI Methods** cover question answering, reasoning, mathematics, coding,
   web research, documents, tool use, and interactive tasks, with **38 pinned Hugging Face
   configurations** for 32 suites, plus runnable adaptations of OPRO, GEPA, EvoPrompt, ACE, SkillOpt, SkillAdam,
-  Evo-Harness, AHE, ADAS, DarwinX, Meta-Harness, ModularRSI, RRSI, Arbor, and ShinkaEvolve.
+  Evo-Harness, AHE, ADAS, DarwinX, Meta-Harness, AIDE², ModularRSI, RRSI, Arbor, and ShinkaEvolve.
 - 🧠 **Native Harnesses and Reproducible Evidence**: MiniAgent, Claude Code, Codex, Pi, Hermes, OpenClaw, OpenCode, and JiuwenSwarm map prompts,
   skills, tools, configuration, hooks, plugins, memory, and runtime resources into versioned Snapshots.
   Each run keeps immutable candidates, redacted configuration, Target/Worker trajectories, metrics,
@@ -229,7 +229,7 @@ See [Agent integration](docs/agent-integration.md), [Codex integration](docs/cod
 
 ## Supporting Methods
 
-FlashRSI implements 15 RSI methods:
+FlashRSI implements the following 16 RSI methods.
 
 | Method | Scope | Search organization | Feedback used |
 | --- | --- | --- | --- |
@@ -242,6 +242,7 @@ FlashRSI implements 15 RSI methods:
 | [ACE](https://arxiv.org/abs/2510.04618) | Context evolution | Playbook accumulation | Task feedback, reflections |
 | [AHE](https://arxiv.org/abs/2604.25850) | Iterative harness refinement | Successive edits | Traces, diagnoses, edit audits |
 | [Meta-Harness](https://arxiv.org/abs/2603.28052) | Iterative harness refinement | File-based history | Code, scores, traces |
+| [AIDE²](https://arxiv.org/abs/2609.26457v1) | Harness code | A fixed Worker rewrites the best version | Mean private score over repeated dev runs |
 | [RRSI](https://arxiv.org/abs/2609.24972) | Iterative harness refinement | History-guided revisions | Traces, scores, token costs |
 | [ADAS](https://arxiv.org/abs/2408.08435) | Archive search | Design archive | Design accounts, dev scores |
 | [DarwinX](https://arxiv.org/abs/2608.07545) | Branch evolution | Branches and recombination | Repeated outcomes, traces |
@@ -258,6 +259,8 @@ Instruction-search guides cover [OPRO](docs/opro.md), [GEPA](docs/gepa.md), and 
 For experience accumulation, see [ACE](docs/ace.md) for playbook curation and offline/online selection, or [Evo-Harness](docs/evo-harness.md) for native skill compilation from a task stream.
 
 Directory-editing guides cover [AHE](docs/ahe.md), [ADAS](docs/adas.md), and [Meta-Harness](docs/meta-harness.md), with their editing bases, evidence, and final selection rules.
+
+The [paper-based AIDE² adaptation](docs/aide2.md) includes an [offline scheduling example](examples/aide2_minimal.py) in the source repository. Public feedback guides the Target's submission for each task. Private grades determine which harness version to keep.
 
 For preservation-constrained branch search, see [DarwinX](docs/darwinx.md): repeated train evaluation, complementary recombination, and the distinction between admission and final selection.
 
