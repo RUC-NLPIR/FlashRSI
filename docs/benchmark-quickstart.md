@@ -1,6 +1,6 @@
 # Benchmark 配置索引
 
-当前注册 **33 个 Benchmark、15 个算法、8 个 Target Agent**。同一适配器的版本、年份和领域不重复计数；例如 Terminal-Bench 2.0 / 2.1、AIME 2025 / 2026、τ² 三个领域分别只计一项。
+当前注册 **33 个 Benchmark、16 个算法、8 个 Target Agent**。同一适配器的版本、年份和领域不重复计数；例如 Terminal-Bench 2.0 / 2.1、AIME 2025 / 2026、τ² 三个领域分别只计一项。
 
 其中 32 项可选择 [`RUC-NLPIR/FlashRSI` 的 HF prepared 数据源](hf-prepared-data.md)，共 38 份配置；WebShop 当前只提供固定任务 ID，完整商品库和索引另行准备。各项使用固定发布划分；原有默认来源保持不变。
 
@@ -35,7 +35,7 @@ SearchQA、MuSiQue、TriviaQA、NQ、2WikiMultiHopQA、MATH、AIME、BBEH、Supe
 | Search / QA | `browsecomp` | [browsecomp_serper_jina.yaml](../examples/quickstarts/browsecomp_serper_jina.yaml) | 搜索服务、页面抓取及独立 Judge |
 | Search / QA | `deepsearchqa` | [deepsearchqa_serper_jina.yaml](../examples/quickstarts/deepsearchqa_serper_jina.yaml) | 搜索服务、页面抓取及独立 autorater |
 | Search / QA | `widesearch` | [widesearch_opro.yaml](../examples/quickstarts/widesearch_opro.yaml) | 搜索服务、页面抓取、Judge；使用 `all` extra 的共享 NumPy 1.x |
-| Coding | `swe_bench` | [swe_bench_verified_opro.yaml](../examples/quickstarts/swe_bench_verified_opro.yaml) | 独立原生 SWE-bench Docker verifier，不走 Harbor |
+| Coding | `swe_bench` | [swe_bench_verified_opro.yaml](../examples/quickstarts/swe_bench_verified_opro.yaml) · [aide2_swe_bench.yaml](../examples/quickstarts/aide2_swe_bench.yaml) | 独立原生 SWE-bench Docker verifier，不走 Harbor |
 | Coding | `swe_bench_pro` | [swe_bench_pro_opro.yaml](../examples/quickstarts/swe_bench_pro_opro.yaml) | Docker + Harbor；独立原生 verifier |
 | Coding | `terminal_bench` | [terminal_bench21_opro.yaml](../examples/quickstarts/terminal_bench21_opro.yaml) | Docker + Harbor；支持 2.0 / 2.1 |
 | Coding | `deepswe` | [deepswe_opro.yaml](../examples/quickstarts/deepswe_opro.yaml) | Docker + Harbor；接口适配，未下载官方任务或开展实验 |

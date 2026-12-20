@@ -61,6 +61,7 @@ export default defineConfig({
         item('AHE', '/ahe'),
         item('ADAS', '/adas'),
         item('Meta-Harness', '/meta-harness'),
+        item('AIDE²', '/aide2'),
         item('DarwinX', '/darwinx'),
         item('ModularRSI', '/modular-rsi'),
         item('RRSI', '/rrsi'),

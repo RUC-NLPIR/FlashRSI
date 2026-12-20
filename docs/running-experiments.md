@@ -2,7 +2,7 @@
 
 [README](../README.md) · [Benchmark configurations](benchmark-quickstart.md) · [Launcher guide](experiment-launcher.zh-CN.md)
 
-FlashRSI registers 15 algorithms, 33 benchmark suites, and eight harnesses: MiniAgent, Claude Code, Codex, Pi, Hermes, OpenClaw, OpenCode, and JiuwenSwarm. Versions, years, and task domains within one adapter count as one suite. Registration does not mean every combination has completed a real model run.
+FlashRSI registers 16 algorithms, 33 benchmark suites, and eight harnesses: MiniAgent, Claude Code, Codex, Pi, Hermes, OpenClaw, OpenCode, and JiuwenSwarm. Versions, years, and task domains within one adapter count as one suite. Registration does not mean every combination has completed a real model run.
 
 ## Start with a small run
 
@@ -18,7 +18,7 @@ Start with Linux/WSL and Python 3.12. Git, a Docker Linux daemon, and Docker Com
 
 ## Choose an algorithm and harness
 
-Start from an [algorithm configuration](../README.md#supported-algorithms) so its parameters and Worker type stay together.
+Start from an [algorithm configuration](./integrations/algorithms.md) so its parameters and Worker type stay together.
 
 | What to improve | Algorithms | Worker |
 | --- | --- | --- |
@@ -26,12 +26,14 @@ Start from an [algorithm configuration](../README.md#supported-algorithms) so it
 | Skills | SkillOpt, [SkillAdam](integrations/algorithms.md#skilladam) | LLM or Agent |
 | Skills discovered by the native harness | Evo-Harness | Agent |
 | Declared harness resources | AHE, ADAS, DarwinX, Meta-Harness, ModularRSI, RRSI, Arbor, ShinkaEvolve | Agent |
+| Harness code for solving individual tasks | [AIDE²](aide2.md) | Agent |
 
 The Target solves tasks; the Worker proposes changes. Configure their models and connections independently in `agent.llm` and `algorithm.worker.llm`. Judge, user-simulator, and postprocessing models also use their own settings; see [role configuration](experiment-launcher.zh-CN.md#模型配置与文件位置).
 
-The editable scope follows the [resources declared by each harness](../README.md#supported-harnesses). The harness must also provide the tools needed by the task.
+The editable scope follows the [resources declared by each harness](../README.md#supporting-harnesses). The harness must also provide the tools needed by the task.
 
 - Evo-Harness needs native directory-based skill discovery and loading; see its [implementation notes](evo-harness.md).
+- AIDE² requires an editable `code` component and a separate file-editing Worker. See the [offline example](../examples/aide2_minimal.py) and [SWE-bench configuration](../examples/quickstarts/aide2_swe_bench.yaml).
 - ModularRSI needs module file mappings. It can evolve on the benchmark's train split; train task IDs must be unique and disjoint from dev/test. Separate evolution data is optional. See [module and data configuration](modular-rsi.md) and the [Claude Code extension example](../examples/modular_rsi_claude_code.yaml).
 - [ShinkaEvolve](shinkaevolve.md) uses a file-editing Worker and selects on train. The [SearchQA template](../examples/quickstarts/shinkaevolve.yaml) requires an explicit `agent.llm.base_url` reachable from the Target container.
 
@@ -39,7 +41,7 @@ Other method notes: [ACE](ace.md), [AHE](ahe.md), [ADAS](adas.md), [DarwinX](dar
 
 ## Choose a benchmark
 
-The [30-suite configuration index](benchmark-quickstart.md) links every registered benchmark to a YAML example and its data requirements. Keep the example's grading and environment settings when changing the algorithm or harness.
+The [benchmark configuration index](benchmark-quickstart.md) links every registered benchmark to a YAML example and its data requirements. Keep the example's grading and environment settings when changing the algorithm or harness.
 
 | Execution | Benchmarks and preparation | Setup |
 | --- | --- | --- |

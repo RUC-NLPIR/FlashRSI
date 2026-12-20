@@ -7,6 +7,7 @@ at d8d5e35e77e1c0360a1df55505db3cfb2b113cd0. Existing local ports are retained.
 from flashrsi.algorithms.ace import ACE
 from flashrsi.algorithms.adas import ADAS
 from flashrsi.algorithms.ahe import AHE
+from flashrsi.algorithms.aide2 import AIDE2
 from flashrsi.algorithms.arbor import Arbor
 from flashrsi.algorithms.darwinx import DarwinX
 from flashrsi.algorithms.evo_harness import EvoHarness
@@ -24,6 +25,7 @@ __all__ = [
     "ACE",
     "ADAS",
     "AHE",
+    "AIDE2",
     "Arbor",
     "DarwinX",
     "EvoHarness",
