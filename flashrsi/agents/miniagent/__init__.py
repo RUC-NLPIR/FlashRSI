@@ -7,7 +7,7 @@ import json
 import os
 import signal
 import sys
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from tempfile import TemporaryDirectory
 
 from flashrsi._records import _redact, _secrets
@@ -33,31 +33,46 @@ class MiniAgent(Agent):
         from .runtime.editor import EDITOR_INSTRUCTIONS
         from .runtime.workspace import render_system_prompt
 
-        def read(name):
-            return (
-                snapshot.files[name]
-                .content.decode()
-                .replace("\r\n", "\n")
-                .replace("\r", "\n")
-            )
-
-        cfg = yaml.safe_load(read("agent.yaml")) or {}
-        if (cfg.get("prompts") or {}).get(
-            "system", self.instruction_file
-        ) != self.instruction_file:
-            raise ValueError("MiniAgent system path differs from instruction_file")
-        skills = [Path(p) for p in snapshot.files if p.startswith("skills/")]
-        text = render_system_prompt(
-            read(self.instruction_file),
-            cfg.get("skills") or [],
-            sorted(
-                p.parent.name
-                for p in skills
-                if len(p.parts) == 3 and p.name == "SKILL.md"
-            ),
-            {p.stem for p in skills if len(p.parts) == 2 and p.suffix == ".md"},
-            read,
-        )
+        # Use the same volume and path resolution as execution. Snapshot
+        # export rejects collisions and links. Never load workspace modules.
+        with snapshot._export(full=True) as root:
+            try:
+                cfg = yaml.safe_load((root / "agent.yaml").read_text(encoding="utf-8"))
+                if not isinstance(cfg, dict) or not isinstance(
+                    cfg.get("prompts", {}), dict
+                ):
+                    raise ValueError("Invalid MiniAgent prompt configuration")
+                if (
+                    cfg.get("prompts", {}).get("system", self.instruction_file)
+                    != self.instruction_file
+                ):
+                    raise ValueError(
+                        "MiniAgent system path differs from instruction_file"
+                    )
+                skills = cfg.get("skills", [])
+                if not isinstance(skills, list):
+                    raise ValueError("MiniAgent skills must be a list")
+                for name in skills:
+                    if (
+                        not isinstance(name, str)
+                        or not Path(name).parts
+                        or Path(name).is_absolute()
+                        or PureWindowsPath(name).drive
+                        or ".." in Path(name).parts
+                        or "\\" in name
+                        or "\x00" in name
+                    ):
+                        raise ValueError("Invalid MiniAgent skill path")
+                text = render_system_prompt(
+                    root,
+                    (root / self.instruction_file).read_text(encoding="utf-8"),
+                    skills,
+                    sorted((root / "skills").glob("*/SKILL.md")),
+                )
+            except (OSError, UnicodeError, yaml.YAMLError) as exc:
+                raise ValueError(
+                    "Cannot read MiniAgent instructions or skill configuration"
+                ) from exc
         if editing:
             text += EDITOR_INSTRUCTIONS
         suffix = self.config.get("_worker_system_prompt")

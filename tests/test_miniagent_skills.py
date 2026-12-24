@@ -80,3 +80,34 @@ def test_read_skill_is_limited_to_discovered_workspace_skills(native_workspace, 
     ctx = SimpleNamespace(workspace=SimpleNamespace(root=native_workspace))
     with pytest.raises(ValueError, match="discovered workspace skill"):
         asyncio.run(call({"skill": name}, ctx))
+
+
+@pytest.mark.parametrize("flat", ["PROBE.md", "probe.MD"])
+def test_native_shadowing_follows_checkout_volume(native_workspace, flat):
+    add_skill(native_workspace)
+    skills = native_workspace / "skills"
+    (skills / flat).write_text("flat")
+    if (skills / "probe.md").exists():
+        with pytest.raises(ValueError, match="shadows"):
+            workspace.load(native_workspace)
+    else:
+        assert (
+            "Available skill: probe" in workspace.load(native_workspace).system_prompt
+        )
+
+
+@pytest.mark.parametrize("exists", [False, True])
+def test_native_shadow_check_uses_actual_path(native_workspace, monkeypatch, exists):
+    add_skill(native_workspace)
+    flat = native_workspace / "skills/probe.md"
+    original = type(flat).exists
+    monkeypatch.setattr(
+        type(flat), "exists", lambda path: exists if path == flat else original(path)
+    )
+    if exists:
+        with pytest.raises(ValueError, match="shadows"):
+            workspace.load(native_workspace)
+    else:
+        assert (
+            "Available skill: probe" in workspace.load(native_workspace).system_prompt
+        )

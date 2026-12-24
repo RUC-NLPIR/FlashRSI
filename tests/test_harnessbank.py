@@ -527,3 +527,71 @@ def test_donor_order_and_predeclared_cutoff(monkeypatch):
     assert prompts[-1].endswith("Donor file:\nB")
     assert a.bank["prompt", "retrieval"].score == 0.8
     assert a.cutoff == pytest.approx(2.63826, abs=0.0001)
+
+
+@pytest.mark.parametrize("name", ["./main", "MAIN", "probe"])
+def test_skill_alias_matches_native(monkeypatch, name):
+    from flashrsi.agents.miniagent.runtime import workspace
+
+    a, _, _ = search(monkeypatch, [], {})
+    a.target.set_scope({"config": "rw", "skill": "rw"})
+    snap = a._candidate(
+        a.target.snapshot,
+        {
+            "agent.yaml": yaml.safe_dump({"skills": [name]}),
+            "skills/probe.MD": "probe\r\nbody",
+        },
+    )
+    with snap._export(full=True) as root:
+        if (root / "skills" / f"{name}.md").exists():
+            assert (
+                a.target.system_instruction(snap) == workspace.load(root).system_prompt
+            )
+        else:
+            with pytest.raises(ValueError, match="skill"):
+                a.target.system_instruction(snap)
+
+
+@pytest.mark.parametrize("flat", ["probe.md", "PROBE.md", "probe.MD"])
+def test_snapshot_shadow_check_matches_volume(monkeypatch, flat):
+    a, _, _ = search(monkeypatch, [], {})
+    a.target.set_scope({"skill": "rw"})
+    snap = a._candidate(
+        a.target.snapshot,
+        {
+            f"skills/{flat}": "flat",
+            "skills/probe/SKILL.md": "---\ndescription: example\n---\nbody",
+        },
+    )
+    with snap._export(full=True) as root:
+        if (root / "skills/probe.md").exists():
+            with pytest.raises(ValueError, match="shadows"):
+                a.target.system_instruction(snap)
+        else:
+            assert "Available skill: probe" in a.target.system_instruction(snap)
+
+
+@pytest.mark.parametrize(
+    "skills",
+    [
+        ["../prompts/system"],
+        ["/outside"],
+        [None],
+        ["missing"],
+        "main",
+        ["x/../main"],
+        ["C:outside"],
+    ],
+)
+def test_bad_skill_config_aborts_before_dispatch(monkeypatch, skills):
+    a, calls, prompts = search(monkeypatch, [], {})
+    a.target.set_scope({"config": "rw"})
+    a.target.update(
+        a._candidate(
+            a.target.snapshot, {"agent.yaml": yaml.safe_dump({"skills": skills})}
+        )
+    )
+    a.target.set_scope({"prompt": "rw"})
+    with pytest.raises(ValueError, match="skill"):
+        asyncio.run(a.evolve())
+    assert not calls and not prompts and a.spent == 0

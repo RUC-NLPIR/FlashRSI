@@ -84,7 +84,7 @@ class HarnessBank(Algorithm):
         self.train = tuple(self.benchmark.train)
         if len(self.train) < 2 or not self.evolve_scope:
             raise ValueError(
-                "HarnessBank needs two train tasks and prompt, tool or code resources"
+                "HarnessBank needs two train tasks and a MiniAgent system instruction"
             )
         ids = {t.task_id for t in self.train}
         if len(ids) != len(self.train):
