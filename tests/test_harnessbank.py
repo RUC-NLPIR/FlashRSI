@@ -1,0 +1,393 @@
+"""Offline GSME checks using pinned MiniAgent trees and scripted roles."""
+
+import asyncio
+import json
+from dataclasses import replace
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import pytest
+import yaml
+from algorithm_helpers import MemoryBenchmark
+
+from flashrsi import _startup, runner
+from flashrsi.agents import LLM, MiniAgent
+from flashrsi.algorithms import HarnessBank
+from flashrsi.config import load_config
+from flashrsi.core import Snapshot, Trajectory
+from flashrsi.integrations import supplied_context
+
+PATH = MiniAgent.instruction_file
+
+
+class Scores(MemoryBenchmark):
+    def grade(self, results):
+        return tuple(
+            replace(r, metrics={"accuracy": float(r.output or 0)}) for r in results
+        )
+
+
+def design(content, why="planning", path=PATH):
+    return [
+        dict(path=path, why=why, explanation="Missing check"),
+        dict(content=content, score=100),
+    ]
+
+
+def search(monkeypatch, replies, scores, *, active=True, benchmark=None, **kwargs):
+    calls = []
+    prompts = []
+    answers = iter(replies)
+
+    async def ask(self, prompt, working_dir=None):
+        assert "test-only" not in prompt and "dev-only" not in prompt
+        prompts.append(prompt)
+        return Trajectory(output=json.dumps(next(answers)))
+
+    async def run(self, prompt, working_dir=None):
+        assert prompt in ("train-0", "train-1")
+        text = self.snapshot.files[PATH].content.decode()
+        name = text if text in scores else "seed"
+        calls.append((name, prompt, self.snapshot.id))
+        score = scores.get(name, 0)
+        if isinstance(score, list):
+            score = score.pop(0)
+        if isinstance(score, Exception):
+            raise score
+        if score is None:
+            return Trajectory(status="error", error_message="retry")
+        messages = ({"role": "system", "content": text},) if active else ()
+        return Trajectory(output=str(score), messages=messages)
+
+    monkeypatch.setattr(LLM, "_run", ask)
+    monkeypatch.setattr(MiniAgent, "_run", run)
+    algo = HarnessBank(
+        {
+            "max_steps": 1,
+            "candidates": 1,
+            "screen_size": 1,
+            "confirm_samples": 1,
+            **kwargs,
+        },
+        worker=LLM({"llm": {"model_name": "worker"}}),
+        target=MiniAgent({"llm": {"model_name": "target"}}),
+        benchmark=benchmark or Scores(),
+    )
+    return algo, calls, prompts
+
+
+def test_cell_replacement_stable_and_immutable(monkeypatch):
+    a, calls, _ = search(
+        monkeypatch,
+        design("A") + design("B") + design("C"),
+        {"seed": -2, "A": -1, "B": 0, "C": 0},
+        candidates=3,
+    )
+    root = a.target.snapshot
+    best = asyncio.run(a.evolve())
+    assert list(a.bank) == [("prompt", "planning")]
+    assert best.files[PATH].content == b"B"
+    assert best.parent_id == root.id and root.files[PATH].content != b"B"
+    assert a.seen[1].files[PATH].content == b"A"
+    assert len(calls) == a.spent == 11
+    with pytest.raises(TypeError):
+        best.files[PATH] = root.files[PATH]
+
+
+@pytest.mark.parametrize("value", [0, -1, [1, 1, 0], [1, 0, 0]])
+def test_no_gain_or_one_lucky_task(monkeypatch, value):
+    a, _, _ = search(monkeypatch, design("A"), {"A": value})
+    root = a.target.snapshot
+    assert asyncio.run(a.evolve()) == root
+    assert not a.bank
+
+
+@pytest.mark.parametrize(
+    "diagnosis",
+    [
+        [],
+        {},
+        {"why": "bogus", "path": PATH, "explanation": "a"},
+        {"why": "planning", "path": "agent.yaml", "explanation": "a"},
+        {"why": "planning", "path": "../prompts/system.md", "explanation": "a"},
+    ],
+)
+def test_bad_diagnosis_never_edits(monkeypatch, diagnosis):
+    a, calls, prompts = search(monkeypatch, [diagnosis], {})
+    asyncio.run(a.evolve())
+    assert len(calls) == 2 and len(prompts) == 1 and not a.bank
+    assert "agent.yaml" not in a._read_text(a.target.snapshot)
+
+
+def test_activation_and_duplicate(monkeypatch):
+    a, calls, _ = search(
+        monkeypatch, design("A") * 2, {"A": 1}, active=False, candidates=2
+    )
+    asyncio.run(a.evolve())
+    assert not a.bank and len(calls) == 5
+
+
+def test_budget_and_retry(monkeypatch):
+    a, calls, _ = search(
+        monkeypatch, design("A"), {"A": [1, None, 1, 1]}, max_rollouts=6, candidates=3
+    )
+    asyncio.run(a.evolve())
+    assert [c[1] for c in calls[2:]] == ["train-0", "train-0", "train-1", "train-0"]
+    assert a.bank and a.spent == 6
+    a, calls, _ = search(monkeypatch, design("A"), {"A": [1, None, 1]}, max_rollouts=5)
+    asyncio.run(a.evolve())
+    assert not a.bank and a.spent == len(calls) == 5
+
+
+def test_crash_reserved_once_and_replay(monkeypatch, tmp_path):
+    a, _, _ = search(monkeypatch, design("A"), {"A": [1, RuntimeError("offline")]})
+    a._run_dir = tmp_path
+    for name in ("snapshots", "trajectories", "working"):
+        (tmp_path / name).mkdir()
+    with pytest.raises(RuntimeError, match="offline"):
+        asyncio.run(a.evolve())
+    assert a.spent == 5 and not a.bank
+    assert (
+        json.loads(
+            sorted((tmp_path / "trajectories").glob("*reservation.json"))[
+                -1
+            ].read_text()
+        )["spent"]
+        == 5
+    )
+    with pytest.raises(RuntimeError, match="fresh"):
+        asyncio.run(a.evolve())
+    b, _, _ = search(monkeypatch, design("A"), {"A": 1})
+    assert asyncio.run(b.evolve()).id == a.seen[-1].id
+
+
+def test_concurrent_entry(monkeypatch):
+    a, calls, _ = search(monkeypatch, design("A"), {"A": 1})
+
+    async def both():
+        return await asyncio.gather(a.evolve(), a.evolve(), return_exceptions=True)
+
+    best, failed = asyncio.run(both())
+    assert best.id == a.target.snapshot.id and isinstance(failed, RuntimeError)
+    assert len(calls) == 5
+
+
+def test_duplicate_train_ids_and_small_budget(monkeypatch):
+    b = Scores()
+    b.load()["train"] = (b.load()["train"][0],) * 2
+    with pytest.raises(ValueError, match="unique"):
+        search(monkeypatch, [], {}, benchmark=b)
+    with pytest.raises(ValueError, match="baseline"):
+        search(monkeypatch, [], {}, max_rollouts=1)
+
+
+@pytest.mark.parametrize("retry", [False, True])
+def test_runner_cross_cell_and_sealed_test(tmp_path, monkeypatch, retry):
+    template = (
+        Path(__file__).resolve().parents[1] / "examples/quickstarts/harnessbank.yaml"
+    )
+    values = yaml.safe_load(template.read_text())
+    paths = {}
+    for role, count in (("train", 8), ("dev", 1), ("test", 2)):
+        path = tmp_path / f"{role}.json"
+        path.write_text(
+            json.dumps(
+                [
+                    dict(
+                        id=f"{role}-{i}",
+                        question=f"{role}-{i}?",
+                        answer="red",
+                        context="color",
+                    )
+                    for i in range(count)
+                ]
+            )
+        )
+        paths[role] = str(path)
+    values["benchmark"]["data_path"] = paths
+    values["run"]["output_dir"] = str(tmp_path / "runs")
+    values["algorithm"]["max_rollouts"] = 102 + retry
+    for role in (values["agent"], values["algorithm"]["worker"]):
+        role["llm"].update(api_key="fake-secret", base_url="https://offline.invalid/v1")
+    config = tmp_path / "config.yaml"
+    config.write_text(yaml.safe_dump(values))
+    monkeypatch.setattr(_startup.shutil, "which", lambda name: name)
+    monkeypatch.setattr(
+        _startup,
+        "_docker",
+        AsyncMock(return_value=SimpleNamespace(returncode=0, stdout="linux")),
+    )
+    answers = iter(design("A") + design("B", "retrieval") + [dict(content="AB")])
+    prompts = []
+
+    async def ask(self, prompt, working_dir=None):
+        prompts.append(prompt)
+        return Trajectory(output=json.dumps(next(answers)))
+
+    failed = []
+
+    async def solve(agent, task):
+        text = agent.snapshot.files[PATH].content.decode()
+        if retry and not failed and text == "A":
+            failed.append(task.task_id)
+            return Trajectory(
+                status="error",
+                error_message="offline interruption",
+                usage={"input_tokens": 7, "output_tokens": 1},
+            )
+        ok = (
+            text == "AB"
+            or (text == "A" and int(task.task_id[-1]) < 4)
+            or (text == "B" and int(task.task_id[-1]) >= 4)
+        )
+        return Trajectory(
+            output="red" if ok else "blue",
+            messages=(
+                {"type": "RunConfig", "snapshot_id": agent.snapshot.id},
+                {"role": "system", "content": text},
+            ),
+        )
+
+    monkeypatch.setattr(LLM, "_run", ask)
+    monkeypatch.setattr(supplied_context, "_solve", solve)
+    directory, summary = asyncio.run(runner._run(load_config(config)))
+    records = [
+        json.loads(p.read_text())
+        for p in sorted((directory / "trajectories").glob("*.json"))
+    ]
+    assert all("test-" not in p and "dev-" not in p for p in prompts)
+    assert "Champion file:\nA\nDonor file:\nB" in prompts[-1]
+    batches = [r for r in records if "trajectories" in r]
+    ids = [[t["task"]["task_id"] for t in b["trajectories"]] for b in batches]
+    assert ids[-1] == ["test-0", "test-1"]
+    usage = json.loads((directory / "end-summary.json").read_text())["usage"]["roles"]
+    assert usage["target"]["finished"]["records"] == 104
+    assert usage["worker"]["finished"]["records"] == 5
+    if retry:
+        assert usage["target"]["failed"]["records"] == 1
+        assert usage["target"]["failed"]["input_tokens"] == 7
+        assert ids.pop(4) == failed == [ids[0][0]]
+    assert ids[:-1] == [ids[0]] * 3 + ([ids[0][:2]] + [ids[0]] * 3) * 3
+    assert len(ids[0]) == 8 and all(i.startswith("train-") for i in ids[0])
+    a, b, c = [r for r in records if r.get("kind") == "admit"]
+    assert c["parent_id"] == a["candidate_id"] and c["donor_id"] == b["candidate_id"]
+    assert c["candidate_id"] == summary["snapshot_id"] == batches[-1]["snapshot_id"]
+    assert summary["test_score"] == 1 and records[-2]["rollouts"] == 102 + retry
+    assert len(records[-2]["archive"]) == 2
+    assert (
+        Snapshot.load(directory / "snapshots" / (summary["snapshot_id"] + ".json"))
+        .files[PATH]
+        .content
+        == b"AB"
+    )
+
+
+def test_lucky_challenger_cannot_displace_champion(monkeypatch):
+    a, _, _ = search(
+        monkeypatch,
+        design("A") + design("B", "retrieval"),
+        {"A": 0.8, "B": [1, 0.8, 1]},
+        candidates=2,
+    )
+    assert asyncio.run(a.evolve()).files[PATH].content == b"A"
+    assert len(a.bank) == 2  # Still a useful donor against the seed.
+
+
+def test_wrong_version_fails_closed(monkeypatch):
+    a, _, _ = search(monkeypatch, [], {})
+    original = a.target.rollout
+
+    async def stale(*args, **kwargs):
+        rows = await original(*args, **kwargs)
+        return tuple(
+            replace(r, messages=({"type": "RunConfig", "snapshot_id": "stale"},))
+            for r in rows
+        )
+
+    monkeypatch.setattr(a.target, "rollout", stale)
+    with pytest.raises(ValueError, match="wrong snapshot"):
+        asyncio.run(a.evolve())
+    assert not a.bank
+
+
+@pytest.mark.parametrize(
+    "path,component", [("tools/shell.py", "tool"), ("runtime/agent.py", "code")]
+)
+def test_runtime_beacon_bound_to_artifact(monkeypatch, path, component):
+    a, _, _ = search(monkeypatch, design("patched", path=path), {})
+
+    async def run(self, prompt, working_dir=None):
+        changed = self.snapshot.files[path].content == b"patched"
+        return Trajectory(
+            output=str(int(changed)),
+            messages=(
+                {
+                    "type": "ResourceActivated",
+                    "path": path,
+                    "snapshot_id": self.snapshot.id,
+                },
+            ),
+        )
+
+    monkeypatch.setattr(MiniAgent, "_run", run)
+    best = asyncio.run(a.evolve())
+    assert a.bank[component, "planning"].snapshot == best
+
+
+def test_exhausted_baseline_and_train_alias(monkeypatch):
+    a, calls, prompts = search(monkeypatch, [], {"seed": [None, 1, None, None]})
+    with pytest.raises(RuntimeError, match="incomplete"):
+        asyncio.run(a.evolve())
+    assert len(calls) == a.spent == 4 and prompts == []
+    b = Scores()
+    splits = b.load()
+    splits["train"] = (b.train[0], replace(b.train[0], task_id="alias"))
+    with pytest.raises(ValueError, match="distinct"):
+        search(monkeypatch, [], {}, benchmark=b)
+
+
+def test_screen_never_counts_as_confirmation(monkeypatch):
+    a, calls, _ = search(monkeypatch, design("A"), {"seed": 1, "A": [0, 1, 1]})
+    root = a.target.snapshot
+    assert asyncio.run(a.evolve()) == root
+    assert len(calls) == 3 and not a.bank
+
+
+def test_hidden_system_context_and_stale_prefix(monkeypatch):
+    a, _, prompts = search(monkeypatch, design("A"), {})
+
+    async def run(self, prompt, working_dir=None):
+        changed = self.snapshot.files[PATH].content == b"A"
+        return Trajectory(
+            output=str(int(changed)),
+            messages=({"role": "system", "content": "A\nprivate skill"},),
+        )
+
+    monkeypatch.setattr(MiniAgent, "_run", run)
+    asyncio.run(a.evolve())
+    assert not a.bank
+    assert all("private skill" not in p for p in prompts)
+
+
+def test_sealed_properties_and_invalid_order(monkeypatch):
+    class Sealed(Scores):
+        @property
+        def test(self):
+            raise AssertionError("held-out access")
+
+        @property
+        def dev(self):
+            raise AssertionError("dev access")
+
+    a, _, _ = search(monkeypatch, design("A"), {"A": 1}, benchmark=Sealed())
+    assert asyncio.run(a.evolve()).files[PATH].content == b"A"
+    b, _, _ = search(monkeypatch, [], {}, benchmark=Sealed())
+    original = b.target.rollout
+
+    async def reversed_rows(*args, **kwargs):
+        return (await original(*args, **kwargs))[::-1]
+
+    monkeypatch.setattr(b.target, "rollout", reversed_rows)
+    with pytest.raises(ValueError, match="order"):
+        asyncio.run(b.evolve())
