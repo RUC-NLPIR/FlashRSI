@@ -167,7 +167,7 @@ FlashRSI 目前实现以下 17 种 RSI 方法。
 | [ModularRSI](https://arxiv.org/abs/2609.14857) | 分支演化 | 独立分支；集成 | 成功 / 失败轨迹 |
 | [Arbor](docs/arbor.zh-CN.md) | 分支演化 | 假设树与经验向上归纳 | Train 轨迹、dev 分数 |
 | [ShinkaEvolve](https://arxiv.org/abs/2509.19349) | Harness 资源 | 多岛演化、交叉重组和词法新颖性检查 | 已记录的最高 train 均分 |
-| [HarnessBank](docs/harnessbank.zh-CN.md) | 提示、工具与代码 | 按改动位置和失败原因分格，跨格组合 | 激活证据与训练集配对增益 |
+| [HarnessBank](docs/harnessbank.zh-CN.md) | MiniAgent 系统指令 | 按失败原因分格，跨格组合 | 激活证据与训练集配对增益 |
 
 原框架图和下方实验表展示原研究中评估的十二种方法。
 

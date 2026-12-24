@@ -249,7 +249,7 @@ FlashRSI implements the following 17 RSI methods.
 | [ModularRSI](https://arxiv.org/abs/2609.14857) | Branch evolution | Independent branches; integration | Success / failure traces |
 | [Arbor](docs/arbor.md) | Branch evolution | Hypothesis tree and insight propagation | Train traces, dev scores |
 | [ShinkaEvolve](https://arxiv.org/abs/2509.19349) | Harness resources | Island populations, crossover and lexical novelty checks | Highest saved mean train score |
-| [HarnessBank](docs/harnessbank.md) | Prompt, tool and code | Failure diagnosis and cross-cell recombination | Paired train gains with activation evidence |
+| [HarnessBank](docs/harnessbank.md) | MiniAgent system instruction | Failure diagnosis and cross-cell recombination | Paired train gains with activation evidence |
 
 The original diagram and experiment results cover the twelve methods evaluated in the original study.
 

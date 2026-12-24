@@ -26,7 +26,7 @@ Start from an [algorithm configuration](./integrations/algorithms.md) so its par
 | Skills | SkillOpt, [SkillAdam](integrations/algorithms.md#skilladam) | LLM or Agent |
 | Skills discovered by the native harness | Evo-Harness | Agent |
 | Declared harness resources | AHE, ADAS, DarwinX, Meta-Harness, ModularRSI, RRSI, Arbor, ShinkaEvolve | Agent |
-| Prompt, tool and code | [HarnessBank](harnessbank.md) | LLM or Agent |
+| MiniAgent system instruction | [HarnessBank](harnessbank.md) | LLM or Agent |
 | Harness code for solving individual tasks | [AIDE²](aide2.md) | Agent |
 
 The Target solves tasks; the Worker proposes changes. Configure their models and connections independently in `agent.llm` and `algorithm.worker.llm`. Judge, user-simulator, and postprocessing models also use their own settings; see [role configuration](experiment-launcher.zh-CN.md#模型配置与文件位置).

@@ -37,7 +37,7 @@ These methods edit a broader resource scope. Use an Agent Worker capable of file
 | RRSI | History-guided revisions with score/cost admission; returns the last accepted version. | [Guide](../rrsi.md) · [中文](../rrsi.zh-CN.md) · [YAML](../../examples/quickstarts/rrsi.yaml) |
 | Arbor | Hypothesis-tree planning; experiments start from the selected trunk and require strict dev gains for adoption. | [Guide](../arbor.md) · [中文](../arbor.zh-CN.md) · [YAML](../../examples/quickstarts/arbor.yaml) |
 | ShinkaEvolve | Sample edits with fixed probabilities or an optional operator bandit. Screen for lexical similarity within an island before scoring on train. | [Guide](../shinkaevolve.md) · [中文](../shinkaevolve.zh-CN.md) · [YAML](../../examples/quickstarts/shinkaevolve.yaml) |
-| HarnessBank | Group confirmed repairs by component and diagnosis. Recombine with another cell and verify paired gains. | [Guide](../harnessbank.md) · [中文](../harnessbank.zh-CN.md) · [YAML](../../examples/quickstarts/harnessbank.yaml) |
+| HarnessBank | Group MiniAgent instruction repairs by diagnosis. Recombine with another cell and verify paired gains. | [Guide](../harnessbank.md) · [中文](../harnessbank.zh-CN.md) · [YAML](../../examples/quickstarts/harnessbank.yaml) |
 
 ## Match the Worker to the method
 

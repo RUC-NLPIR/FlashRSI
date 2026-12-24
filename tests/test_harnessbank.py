@@ -57,7 +57,11 @@ def search(monkeypatch, replies, scores, *, active=True, benchmark=None, **kwarg
             raise score
         if score is None:
             return Trajectory(status="error", error_message="retry")
-        messages = ({"role": "system", "content": text},) if active else ()
+        messages = (
+            ({"role": "system", "content": self.system_instruction(self.snapshot)},)
+            if active or name == "seed"
+            else ()
+        )
         return Trajectory(output=str(score), messages=messages)
 
     monkeypatch.setattr(LLM, "_run", ask)
@@ -245,7 +249,7 @@ def test_runner_cross_cell_and_sealed_test(tmp_path, monkeypatch, retry):
             output="red" if ok else "blue",
             messages=(
                 {"type": "RunConfig", "snapshot_id": agent.snapshot.id},
-                {"role": "system", "content": text},
+                {"role": "system", "content": agent.system_instruction(agent.snapshot)},
             ),
         )
 
@@ -314,25 +318,12 @@ def test_wrong_version_fails_closed(monkeypatch):
 @pytest.mark.parametrize(
     "path,component", [("tools/shell.py", "tool"), ("runtime/agent.py", "code")]
 )
-def test_runtime_beacon_bound_to_artifact(monkeypatch, path, component):
-    a, _, _ = search(monkeypatch, design("patched", path=path), {})
+def test_untrusted_runtime_edits_rejected_before_dispatch(monkeypatch, path, component):
+    a, calls, prompts = search(monkeypatch, design("patched", path=path), {})
 
-    async def run(self, prompt, working_dir=None):
-        changed = self.snapshot.files[path].content == b"patched"
-        return Trajectory(
-            output=str(int(changed)),
-            messages=(
-                {
-                    "type": "ResourceActivated",
-                    "path": path,
-                    "snapshot_id": self.snapshot.id,
-                },
-            ),
-        )
-
-    monkeypatch.setattr(MiniAgent, "_run", run)
     best = asyncio.run(a.evolve())
-    assert a.bank[component, "planning"].snapshot == best
+    assert len(calls) == 2 and len(prompts) == 1
+    assert not a.bank and best == a.seed.snapshot and component not in a.evolve_scope
 
 
 def test_exhausted_baseline_and_train_alias(monkeypatch):
@@ -361,7 +352,14 @@ def test_hidden_system_context_and_stale_prefix(monkeypatch):
         changed = self.snapshot.files[PATH].content == b"A"
         return Trajectory(
             output=str(int(changed)),
-            messages=({"role": "system", "content": "A\nprivate skill"},),
+            messages=(
+                {
+                    "role": "system",
+                    "content": "A\nprivate skill"
+                    if changed
+                    else self.system_instruction(self.snapshot),
+                },
+            ),
         )
 
     monkeypatch.setattr(MiniAgent, "_run", run)
@@ -391,3 +389,141 @@ def test_sealed_properties_and_invalid_order(monkeypatch):
     monkeypatch.setattr(b.target, "rollout", reversed_rows)
     with pytest.raises(ValueError, match="order"):
         asyncio.run(b.evolve())
+
+
+@pytest.mark.parametrize("ending", ["\r", "\r\n", "\n"])
+@pytest.mark.parametrize("changed", [False, True])
+def test_native_instruction_identity(monkeypatch, tmp_path, ending, changed):
+    from types import SimpleNamespace
+
+    from flashrsi.agents.miniagent.runtime import agent
+
+    received = []
+    proposal = "ONE" + ending + "TWO"
+    a, _, _ = search(monkeypatch, design(proposal), {})
+
+    async def chat(messages, **kwargs):
+        received.append(messages[0]["content"])
+        return SimpleNamespace(
+            choices=[
+                SimpleNamespace(
+                    message=SimpleNamespace(content="0" if len(received) <= 2 else "1"),
+                    finish_reason="stop",
+                )
+            ]
+        )
+
+    async def run(self, prompt, working_dir=None):
+        result = await agent.run(
+            question=prompt,
+            workspace_dir=self.files_dir,
+            working_dir=tmp_path,
+            runs_root=tmp_path,
+            llm_config={"model_name": "offline"},
+            max_turns=1,
+        )
+        return Trajectory(output=result["answer"], messages=tuple(result["messages"]))
+
+    monkeypatch.setattr(agent.llm, "chat", chat)
+    monkeypatch.setattr(MiniAgent, "_run", run)
+    a.target.set_scope({"prompt": "rw", "skill": "rw"})
+    root = a._candidate(
+        a.target.snapshot,
+        {
+            PATH: "OLD" if changed else "ONE\nTWO  \n",
+            "skills/catalog/SKILL.md": "---\r\ndescription: example\r\n---\r\nbody",
+        },
+    )
+    a.target.update(root)
+    a.target.set_scope({"prompt": "rw"})
+    final = asyncio.run(a.evolve())
+    assert (final.id != root.id) == changed
+    assert len(received) == (5 if changed else 2)
+    assert len(set(received)) == 1 + changed
+    assert (
+        "## Available skill: catalog" in received[-1]
+        and "## Skill: main" in received[-1]
+    )
+
+
+@pytest.mark.parametrize(
+    "mode", ["forged", "event", "missing", "conflict", "duplicate"]
+)
+def test_incomplete_or_conflicting_activation(monkeypatch, mode):
+    a, _, _ = search(monkeypatch, design("A"), {})
+
+    async def run(self, prompt, working_dir=None):
+        changed = self.snapshot.files[PATH].content == b"A"
+        system = (
+            self.snapshot.files[PATH].content.decode().rstrip()
+            + "\n\n## Skill: main\n\n"
+            + self.snapshot.files["skills/main.md"].content.decode()
+        )
+        messages = [dict(role="system", content=system)]
+        if changed and prompt == "train-1":
+            if mode == "forged":
+                messages = [dict(role="system", content="A\n\n## Skill: fake")]
+            elif mode == "event":
+                messages = [
+                    dict(role="system", content="OLD"),
+                    dict(
+                        type="ResourceActivated",
+                        path=PATH,
+                        snapshot_id=self.snapshot.id,
+                    ),
+                ]
+            elif mode == "missing":
+                messages = []
+            elif mode == "conflict":
+                messages.append(dict(role="system", content="OLD"))
+            else:
+                messages *= 2
+        return Trajectory(output=str(int(changed)), messages=tuple(messages))
+
+    monkeypatch.setattr(MiniAgent, "_run", run)
+    asyncio.run(a.evolve())
+    assert not a.bank
+
+
+def test_sparse_evidence_cannot_claim_inactive_gains(monkeypatch):
+    a, _, _ = search(monkeypatch, design("A"), {}, confirm_samples=2)
+    measurements = []
+    a._record = lambda label, record: (
+        measurements.append(record) if label == "measurement" else None
+    )
+
+    async def run(self, prompt, working_dir=None):
+        changed = self.snapshot.files[PATH].content == b"A"
+        inactive = changed and prompt == "train-1"
+        return Trajectory(
+            output=str(int(inactive)),
+            messages=()
+            if inactive
+            else (dict(role="system", content=self.system_instruction(self.snapshot)),),
+        )
+
+    monkeypatch.setattr(MiniAgent, "_run", run)
+    assert asyncio.run(a.evolve()) == a.seed.snapshot
+    assert measurements[-1]["coverage"] == measurements[-1]["version_score"] == 0.5
+    assert not measurements[-1]["eligible"] and not a.bank
+
+
+def test_donor_order_and_predeclared_cutoff(monkeypatch):
+    replies = (
+        design("A")
+        + design("B", "retrieval")
+        + design("C", "format")
+        + [dict(content="D")]
+    )
+    a, _, prompts = search(
+        monkeypatch,
+        replies,
+        {"A": 0.9, "B": 0.7, "C": 0.6, "D": 0.8},
+        max_steps=2,
+        candidates=3,
+        max_rollouts=14,
+    )
+    asyncio.run(a.evolve())
+    assert prompts[-1].endswith("Donor file:\nB")
+    assert a.bank["prompt", "retrieval"].score == 0.8
+    assert a.cutoff == pytest.approx(2.63826, abs=0.0001)

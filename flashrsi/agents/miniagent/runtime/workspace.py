@@ -82,6 +82,31 @@ def _read_text(path: Path) -> str:
 # ---------------------------------------------------------------------------
 
 
+def render_system_prompt(system_prompt, skills, directories, flat_names, read):
+    """Render only instructions, without importing any workspace code."""
+    # Configured flat skills retain their original inline behavior. Directory
+    # skills are discovered from files so adding/removing one needs no config edit.
+    skill_blocks: list[str] = []
+    for name in skills:
+        skill_blocks.append(f"\n\n## Skill: {name}\n\n{read(f'skills/{name}.md')}")
+    for name in directories:
+        if name in flat_names:
+            raise ValueError(f"directory skill {name} shadows a flat skill")
+        text = read(f"skills/{name}/SKILL.md")
+        match = re.match(r"^---\r?\n(.*?)\r?\n---(?:\r?\n|$)", text, re.DOTALL)
+        meta = yaml.safe_load(match[1]) if match else {}
+        if not isinstance(meta, dict) or not meta.get("description"):
+            raise ValueError(f"directory skill {name} requires a description")
+        skill_blocks.append(
+            f"\n\n## Available skill: {name}\n{meta['description']}\n"
+            f"Use read_skill with skill={name!r} only if relevant to the task."
+        )
+    if skill_blocks:
+        system_prompt = system_prompt.rstrip() + "".join(skill_blocks)
+
+    return system_prompt
+
+
 def load(workspace_dir: str | Path) -> WorkspaceBundle:
     root = Path(workspace_dir)
     if not root.exists():
@@ -98,28 +123,14 @@ def load(workspace_dir: str | Path) -> WorkspaceBundle:
     system_prompt = _read_text(system_path)
     extract_prompt = _read_text(extract_path)
 
-    # Configured flat skills retain their original inline behavior. Directory
-    # skills are discovered from files so adding/removing one needs no config edit.
-    skill_blocks: list[str] = []
-    for name in cfg.get("skills") or []:
-        path = root / "skills" / f"{name}.md"
-        skill_blocks.append(f"\n\n## Skill: {name}\n\n{_read_text(path)}")
     directories = sorted((root / "skills").glob("*/SKILL.md"))
-    for path in directories:
-        name = path.parent.name
-        if (path.parent.parent / f"{name}.md").exists():
-            raise ValueError(f"directory skill {name} shadows a flat skill")
-        text = _read_text(path)
-        match = re.match(r"^---\r?\n(.*?)\r?\n---(?:\r?\n|$)", text, re.DOTALL)
-        meta = yaml.safe_load(match[1]) if match else {}
-        if not isinstance(meta, dict) or not meta.get("description"):
-            raise ValueError(f"directory skill {name} requires a description")
-        skill_blocks.append(
-            f"\n\n## Available skill: {name}\n{meta['description']}\n"
-            f"Use read_skill with skill={name!r} only if relevant to the task."
-        )
-    if skill_blocks:
-        system_prompt = system_prompt.rstrip() + "".join(skill_blocks)
+    system_prompt = render_system_prompt(
+        system_prompt,
+        cfg.get("skills") or [],
+        [path.parent.name for path in directories],
+        {p.stem for p in (root / "skills").glob("*.md")},
+        lambda name: _read_text(root / name),
+    )
 
     # The directory catalog and its reader appear together, only when needed.
     tool_names: list[str] = list(cfg.get("tools") or [])

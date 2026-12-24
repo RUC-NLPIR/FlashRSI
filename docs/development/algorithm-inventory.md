@@ -20,6 +20,6 @@ The [runner registry](../../flashrsi/runner.py) contains 17 methods. The resourc
 | [RRSI](../rrsi.md) | Harness resources | Diagnose recurring failures and admit revisions using score and cost gates. | File editing |
 | [Arbor](../arbor.md) | Harness resources | Explore a hypothesis tree and synthesize findings from measured branches. | File editing |
 | [ShinkaEvolve](../shinkaevolve.md) | Harness resources | Screen proposals for novelty within an island. Select the earliest version with the highest saved mean train score across all islands. | File editing |
-| [HarnessBank](../harnessbank.md) | Prompt, tool and code | Keep a verified elite per component and failure type. Require paired full-train gains to replace the champion. | Text proposals |
+| [HarnessBank](../harnessbank.md) | MiniAgent system instruction | Keep an elite per diagnosed failure type. Require paired full-train gains to replace the champion. | Text proposals |
 
 Text proposals use `worker.ask()` and can come from an LLM Worker or an Agent Worker. File editing requires an Agent Worker with `edit()` support. Each Target must expose the resources and runtime capabilities required by the method. See [algorithm configurations](../integrations/algorithms.md) and [harness capabilities](../integrations/harnesses.md).

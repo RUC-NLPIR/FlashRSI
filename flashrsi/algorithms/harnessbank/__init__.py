@@ -5,12 +5,11 @@ from __future__ import annotations
 import json
 import math
 from dataclasses import dataclass
-from statistics import mean, stdev
+from statistics import NormalDist, mean, stdev
 
 from flashrsi.core import Algorithm, Snapshot
 
 CAUSES = ("planning", "retrieval", "tool_use", "verification", "format")
-SURFACES = {"prompt", "tool", "code"}
 Cell = tuple[str, str]
 
 
@@ -27,7 +26,7 @@ class Elite:
         return mean(self.scores)
 
 
-def _paired(scores, reference):
+def _paired(scores, reference, cutoff):
     differences = [x - y for x, y in zip(scores, reference, strict=True)]
     se = stdev(differences) / math.sqrt(len(differences))
     gain = mean(differences)
@@ -35,7 +34,8 @@ def _paired(scores, reference):
         "differences": differences,
         "se": se,
         "gain": gain,
-        "passed": gain > 0 and gain >= 1.96 * se,
+        "cutoff": cutoff,
+        "passed": gain > 0 and gain >= cutoff * se,
     }
 
 
@@ -52,9 +52,9 @@ class HarnessBank(Algorithm):
     description = (
         "Recombine pathology-specific harness elites after paired train checks."
     )
-    evolve_scope = observation_scope = SURFACES
+    evolve_scope = observation_scope = {"prompt"}
     _defaults = {
-        "instructions_only": False,
+        "instructions_only": True,
         "max_steps": 3,
         "candidates": 2,
         "patience": 2,
@@ -76,13 +76,6 @@ class HarnessBank(Algorithm):
         "max_evidence_chars": (int, 1),
     }
 
-    def __init__(self, config, *, target, worker, benchmark):
-        allowed = {"prompt"} if config.get("instructions_only") else SURFACES
-        self.evolve_scope = self.observation_scope = allowed.intersection(
-            target.component_rules
-        )
-        super().__init__(config, target=target, worker=worker, benchmark=benchmark)
-
     def _check(self):
         if self.target is self.worker:
             raise ValueError(
@@ -98,8 +91,15 @@ class HarnessBank(Algorithm):
             raise ValueError("HarnessBank requires unique train IDs")
         if len({t.question.strip() for t in self.train}) != len(self.train):
             raise ValueError("HarnessBank requires distinct train questions")
-        if self.config.instructions_only:
-            self._instruction_path()
+        from flashrsi.agents.miniagent import MiniAgent
+
+        if type(self.target) is not MiniAgent or not self.config.instructions_only:
+            raise ValueError("HarnessBank supports only MiniAgent instructions")
+        self.path = self._instruction_path()
+        # Fix the comparison budget before seeing any scores. Keep the v1
+        # normal approximation, with a Bonferroni adjustment across slots.
+        slots = self.config.max_steps * self.config.candidates
+        self.cutoff = max(1.96, -NormalDist().inv_cdf(0.025 / slots))
         if self.config.retries > 2:
             raise ValueError("HarnessBank allows at most two retries")
         self.full_cost = len(self.train) * self.config.confirm_samples
@@ -130,12 +130,12 @@ class HarnessBank(Algorithm):
             )
             results = await self._evaluate(snapshot, pending, label=label)
             for row in results:
-                versions = {
+                versions = [
                     m.get("snapshot_id")
                     for m in row.messages
                     if m.get("type") == "RunConfig"
-                }
-                if row.status == "finished" and versions != {snapshot.id}:
+                ]
+                if row.status == "finished" and versions != [snapshot.id]:
                     raise ValueError("wrong snapshot in rollout")
                 if row.status == "finished":
                     rows[row.task.task_id] = row
@@ -144,32 +144,27 @@ class HarnessBank(Algorithm):
                 return tuple(rows[t.task_id] for t in tasks)
         return None
 
-    def _active(self, snapshot, path, row):
-        # Only Target traces count. A Worker assertion or text in an answer
-        # cannot serve as a beacon.
-        text = snapshot.files[path].content.decode().rstrip()
-        for m in row.messages:
-            if (
-                m.get("type") == "ResourceActivated"
-                and m.get("path") == path
-                and m.get("snapshot_id") == snapshot.id
-            ):
-                return True
-            if path == self.target.instruction_file and m.get("role") == "system":
-                content = m.get("content")
-                if isinstance(content, str) and (
-                    content.rstrip() == text
-                    or content.startswith(
-                        (text + "\n\n## Skill: ", text + "\n\n## Available skill: ")
-                    )
-                ):
-                    return True
-        return False
+    def _active(self, expected, row):
+        systems = [m.get("content") for m in row.messages if m.get("role") == "system"]
+        if (
+            len(systems) != 1
+            or systems[0] not in expected
+            or any(m.get("type") == "ResourceActivated" for m in row.messages)
+        ):
+            return False
+        # The first baseline pass fixes each task's workspace mode. Require
+        # the same mode on every subsequent reference and candidate attempt.
+        editing = systems[0] == expected[1]
+        return self._editing.setdefault(row.task.task_id, editing) == editing
 
     async def _confirm(self, snapshot, cell=None, path=""):
         if self.spent + self.full_cost > self.config.max_rollouts:
             return None
         metric = self.benchmark.primary_metric
+        expected = (
+            self.target.system_instruction(snapshot),
+            self.target.system_instruction(snapshot, editing=True),
+        )
         samples, active = [], []
         evidence = []
         for _ in range(self.config.confirm_samples):
@@ -179,10 +174,7 @@ class HarnessBank(Algorithm):
             if rows is None:
                 return None
             samples.append([r.metrics[metric] for r in rows])
-            if cell:
-                active.append(
-                    [r.task.task_id for r in rows if self._active(snapshot, path, r)]
-                )
+            active.append([r.task.task_id for r in rows if self._active(expected, r)])
             if not evidence:
                 evidence = list(rows)
             else:
@@ -191,10 +183,19 @@ class HarnessBank(Algorithm):
                     for pair in zip(evidence, rows, strict=True)
                 ]
         scores = tuple(map(mean, zip(*samples, strict=True)))
+        count = sum(map(len, active))
         self._record(
-            "measurement", dict(snapshot_id=snapshot.id, scores=scores, active=active)
+            "measurement",
+            dict(
+                snapshot_id=snapshot.id,
+                scores=scores,
+                active=active,
+                coverage=count / self.full_cost,
+                version_score=mean(scores),
+                eligible=count == self.full_cost,
+            ),
         )
-        if cell and not any(active):
+        if count != self.full_cost:
             return None
         evidence.sort(key=lambda r: r.metrics[metric])
         traces = self._evidence(self._diagnostic_row(r) for r in evidence)
@@ -267,12 +268,6 @@ class HarnessBank(Algorithm):
 
         if not isinstance(content, str) or not content.strip():
             return reject("invalid content")
-        if (
-            path == self.target.instruction_file
-            and content.rstrip()
-            == parent.snapshot.files[path].content.decode().rstrip()
-        ):
-            return reject("unchanged instructions")
         try:
             candidate = self._candidate(parent.snapshot, {path: content})
         except ValueError:
@@ -280,8 +275,10 @@ class HarnessBank(Algorithm):
         record["candidate_id"] = candidate.id
         if set(parent.snapshot.changed_paths(candidate)) != {path}:
             return reject("unexpected diff")
-        if any(candidate.files == old.files for old in self.seen):
+        instruction = self.target.system_instruction(candidate)
+        if instruction in self.instructions:
             return reject("duplicate")
+        self.instructions.add(instruction)
         self.seen.append(candidate)
         screen = await self._trial(candidate, self.anchors, "screen")
         if screen is None:
@@ -298,10 +295,10 @@ class HarnessBank(Algorithm):
         record.update(
             score=child.score,
             incumbent_id=incumbent.snapshot.id,
-            baseline=_paired(child.scores, self.seed.scores),
+            baseline=_paired(child.scores, self.seed.scores, self.cutoff),
             champion_id=best.snapshot.id,
-            champion=_paired(child.scores, best.scores),
-            replacement=_paired(child.scores, incumbent.scores),
+            champion=_paired(child.scores, best.scores, self.cutoff),
+            replacement=_paired(child.scores, incumbent.scores, self.cutoff),
         )
         if (
             child.score <= incumbent.score
@@ -323,7 +320,9 @@ class HarnessBank(Algorithm):
             raise RuntimeError("start a fresh HarnessBank run for a new budget")
         self.started = True
         root = self.target.snapshot
+        self._editing = {}
         self.seen = [root]
+        self.instructions = {self.target.system_instruction(root)}
         self.seed = best = await self._confirm(root)
         if best is None:
             raise RuntimeError("incomplete HarnessBank baseline")
@@ -342,13 +341,10 @@ class HarnessBank(Algorithm):
                 train=[t.task_id for t in self.train],
             ),
         )
-        stale = 0
+        stale = combinations = 0
         for step in range(self.config.max_steps):
             parent = best
-            files = self._read_text(parent.snapshot)
-            if self.config.instructions_only:
-                path = self._instruction_path()
-                files = {path: files[path]}
+            files = {self.path: self._read_text(parent.snapshot)[self.path]}
             donors = sorted(
                 (
                     e
@@ -366,7 +362,11 @@ class HarnessBank(Algorithm):
                     > self.config.max_rollouts
                 ):
                     break
-                donor = donors[step % len(donors)] if donors and slot == 0 else None
+                donor = (
+                    donors[combinations % len(donors)] if donors and slot == 0 else None
+                )
+                if donor:
+                    combinations += 1
                 proposal = (
                     await self._stack(parent, donor, files)
                     if donor

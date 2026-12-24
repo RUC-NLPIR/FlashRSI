@@ -26,6 +26,43 @@ class MiniAgent(Agent):
     # evidence summariser and is not the agent's instructions.
     instruction_file = "prompts/system.md"
 
+    def system_instruction(self, snapshot, *, editing=False):
+        """Mirror workspace text loading for a pinned Target without running tools."""
+        import yaml
+
+        from .runtime.editor import EDITOR_INSTRUCTIONS
+        from .runtime.workspace import render_system_prompt
+
+        def read(name):
+            return (
+                snapshot.files[name]
+                .content.decode()
+                .replace("\r\n", "\n")
+                .replace("\r", "\n")
+            )
+
+        cfg = yaml.safe_load(read("agent.yaml")) or {}
+        if (cfg.get("prompts") or {}).get(
+            "system", self.instruction_file
+        ) != self.instruction_file:
+            raise ValueError("MiniAgent system path differs from instruction_file")
+        skills = [Path(p) for p in snapshot.files if p.startswith("skills/")]
+        text = render_system_prompt(
+            read(self.instruction_file),
+            cfg.get("skills") or [],
+            sorted(
+                p.parent.name
+                for p in skills
+                if len(p.parts) == 3 and p.name == "SKILL.md"
+            ),
+            {p.stem for p in skills if len(p.parts) == 2 and p.suffix == ".md"},
+            read,
+        )
+        if editing:
+            text += EDITOR_INSTRUCTIONS
+        suffix = self.config.get("_worker_system_prompt")
+        return text + "\n\n" + suffix if suffix else text
+
     async def _run(self, prompt: str, working_dir: Path | None = None) -> Trajectory:
         config = self.config
         timeout = config.get("timeout", 300)

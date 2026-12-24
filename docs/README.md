@@ -144,7 +144,7 @@ policy.
 | RRSI | Harness resources | Reliability and cost admission | [RRSI](rrsi.md) · [中文](rrsi.zh-CN.md) |
 | Arbor | Harness resources | Hypothesis tree and propagated insights | [Arbor](arbor.md) · [中文](arbor.zh-CN.md) |
 | ShinkaEvolve | Harness resources | Island populations, lexical novelty checks and train selection | [Guide](shinkaevolve.md) · [中文](shinkaevolve.zh-CN.md) · [Configuration](../examples/quickstarts/shinkaevolve.yaml) |
-| HarnessBank | Prompt, tool and code | Semantic cells and paired train checks | [Guide](harnessbank.md) · [中文](harnessbank.zh-CN.md) · [Configuration](../examples/quickstarts/harnessbank.yaml) |
+| HarnessBank | MiniAgent system instruction | Semantic cells and paired train checks | [Guide](harnessbank.md) · [中文](harnessbank.zh-CN.md) · [Configuration](../examples/quickstarts/harnessbank.yaml) |
 
 Implementations are adaptations to FlashRSI's resource and evaluation interfaces. A registered method is
 available through the runner, but registration does not mean every method, harness, and benchmark
