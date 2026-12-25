@@ -40,9 +40,25 @@ def _paired(scores, reference, cutoff):
 
 
 def _object(reply):
+    if not isinstance(reply, str):
+        return {}
+    text = reply.strip()
+    if text.startswith("```"):
+        lines = text.splitlines()
+        if len(lines) >= 3 and lines[-1].strip() == "```":
+            text = "\n".join(lines[1:-1]).strip()
     try:
-        value = json.loads(reply)
+        value = json.loads(text)
     except ValueError:
+        decoder = json.JSONDecoder()
+        for idx, ch in enumerate(text):
+            if ch == "{":
+                try:
+                    value, _ = decoder.raw_decode(text, idx)
+                except ValueError:
+                    continue
+                if isinstance(value, dict):
+                    return value
         return {}
     return value if isinstance(value, dict) else {}
 

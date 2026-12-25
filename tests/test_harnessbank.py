@@ -595,3 +595,40 @@ def test_bad_skill_config_aborts_before_dispatch(monkeypatch, skills):
     with pytest.raises(ValueError, match="skill"):
         asyncio.run(a.evolve())
     assert not calls and not prompts and a.spent == 0
+
+
+def test_system_instruction_matches_native_editor_and_null_yaml(monkeypatch, tmp_path):
+    from flashrsi.agents.miniagent.runtime import editor, workspace
+
+    a, _, _ = search(monkeypatch, [], {})
+    snap = a.target.snapshot
+    with snap._export(full=True) as root:
+        bundle = workspace.load(root)
+        assert a.target.system_instruction(snap, editing=False) == bundle.system_prompt
+        editor.attach(bundle, tmp_path)
+        assert a.target.system_instruction(snap, editing=True) == bundle.system_prompt
+
+    a.target.set_scope({"config": "rw"})
+    null_snap = a._candidate(
+        a.target.snapshot,
+        {"agent.yaml": yaml.safe_dump({"prompts": None, "skills": None})},
+    )
+    with null_snap._export(full=True) as root:
+        assert (
+            a.target.system_instruction(null_snap, editing=False)
+            == workspace.load(root).system_prompt
+        )
+
+
+def test_worker_json_object_parser_handles_fences_and_prose():
+    from flashrsi.algorithms.harnessbank import _object
+
+    assert _object('```json\n{"content": "ok"}\n```') == {"content": "ok"}
+    assert _object(
+        'Here is the result:\n{"why": "planning", "path": "a"}\nThanks!'
+    ) == {
+        "why": "planning",
+        "path": "a",
+    }
+    assert _object('[{"why": "planning"}]') == {}
+    assert _object("not json at all") == {}
