@@ -7,7 +7,7 @@
 <p align="center"><i>一键在不同 Agent 与任务上复现、比较和开发 RSI 方法。</i></p>
 
 <p align="center">
-  FlashRSI 集成 <b>16 种 RSI 算法</b>、<b>33 个 benchmark</b> 和 <b>8 个 harness</b>（MiniAgent、Claude Code、Codex、Pi、Hermes、OpenClaw、OpenCode、JiuwenSwarm），用于复现、比较和开发 Agent 自我改进方法。
+  FlashRSI 集成 <b>17 种 RSI 算法</b>、<b>33 个 benchmark</b> 和 <b>8 个 harness</b>（MiniAgent、Claude Code、Codex、Pi、Hermes、OpenClaw、OpenCode、JiuwenSwarm），用于复现、比较和开发 Agent 自我改进方法。
 </p>
 
 <p align="center">
@@ -71,9 +71,9 @@
 
 - 🧩 **可配置实验框架。** 在同一个 YAML/CLI 实验中组合 RSI 算法、Target harness、Worker、benchmark
   和各自的模型配置；资源范围与执行角色可以直接切换。
-- 🧪 **33 个 Benchmark 与 16 种 RSI 方法。** 覆盖问答、推理、数学、代码、网页研究、文档、工具调用
+- 🧪 **33 个 Benchmark 与 17 种 RSI 方法。** 覆盖问答、推理、数学、代码、网页研究、文档、工具调用
   和交互任务，提供 **32 个套件的 38 份 Hugging Face 固定配置**，以及 OPRO、GEPA、EvoPrompt、ACE、
-  SkillOpt、SkillAdam、Evo-Harness、AHE、ADAS、DarwinX、Meta-Harness、AIDE²、ModularRSI、RRSI、Arbor、ShinkaEvolve 的可运行适配。
+  SkillOpt、SkillAdam、Evo-Harness、AHE、ADAS、DarwinX、Meta-Harness、AIDE²、ModularRSI、RRSI、Arbor、ShinkaEvolve、HarnessBank 的可运行适配。
 - 🧠 **原生 Harness 与可复现证据。** 支持 MiniAgent、Claude Code、Codex、Pi、Hermes、OpenClaw、OpenCode 和 JiuwenSwarm，将 prompts、skills、工具、
   配置、hooks、plugins、memory 与 runtime 资源纳入版本化 Snapshot；每次运行集中保存候选版本、轨迹、
   指标、用量和任务产物。
@@ -147,7 +147,7 @@ flashrsi run --config examples/quickstart.yaml
 
 ## 支持的算法
 
-FlashRSI 目前实现以下 16 种 RSI 方法。
+FlashRSI 目前实现以下 17 种 RSI 方法。
 
 | 方法 | Scope | 搜索组织 | 使用的反馈 |
 | --- | --- | --- | --- |
@@ -167,6 +167,7 @@ FlashRSI 目前实现以下 16 种 RSI 方法。
 | [ModularRSI](https://arxiv.org/abs/2609.14857) | 分支演化 | 独立分支；集成 | 成功 / 失败轨迹 |
 | [Arbor](docs/arbor.zh-CN.md) | 分支演化 | 假设树与经验向上归纳 | Train 轨迹、dev 分数 |
 | [ShinkaEvolve](https://arxiv.org/abs/2509.19349) | Harness 资源 | 多岛演化、交叉重组和词法新颖性检查 | 已记录的最高 train 均分 |
+| [HarnessBank](docs/harnessbank.zh-CN.md) | MiniAgent 系统指令 | 按失败原因分格，跨格组合 | 激活证据与训练集配对增益 |
 
 原框架图和下方实验表展示原研究中评估的十二种方法。
 

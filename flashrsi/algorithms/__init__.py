@@ -13,6 +13,7 @@ from flashrsi.algorithms.darwinx import DarwinX
 from flashrsi.algorithms.evo_harness import EvoHarness
 from flashrsi.algorithms.evoprompt import EvoPrompt
 from flashrsi.algorithms.gepa import GEPA
+from flashrsi.algorithms.harnessbank import HarnessBank
 from flashrsi.algorithms.meta_harness import MetaHarness
 from flashrsi.algorithms.modular_rsi import ModularRSI
 from flashrsi.algorithms.opro import OPRO
@@ -31,6 +32,7 @@ __all__ = [
     "EvoHarness",
     "EvoPrompt",
     "GEPA",
+    "HarnessBank",
     "MetaHarness",
     "ModularRSI",
     "OPRO",

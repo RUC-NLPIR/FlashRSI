@@ -24,7 +24,7 @@ Each round samples training tasks and asks the Worker for edits using the trajec
 
 ## Harness resources
 
-These methods edit a broader resource scope. Start from their own configurations, including an Agent Worker capable of file edits.
+These methods edit a broader resource scope. Use an Agent Worker capable of file edits for these methods except HarnessBank, which accepts text proposals.
 
 | Method | How it searches | Settings / example |
 | --- | --- | --- |
@@ -37,6 +37,7 @@ These methods edit a broader resource scope. Start from their own configurations
 | RRSI | History-guided revisions with score/cost admission; returns the last accepted version. | [Guide](../rrsi.md) · [中文](../rrsi.zh-CN.md) · [YAML](../../examples/quickstarts/rrsi.yaml) |
 | Arbor | Hypothesis-tree planning; experiments start from the selected trunk and require strict dev gains for adoption. | [Guide](../arbor.md) · [中文](../arbor.zh-CN.md) · [YAML](../../examples/quickstarts/arbor.yaml) |
 | ShinkaEvolve | Sample edits with fixed probabilities or an optional operator bandit. Screen for lexical similarity within an island before scoring on train. | [Guide](../shinkaevolve.md) · [中文](../shinkaevolve.zh-CN.md) · [YAML](../../examples/quickstarts/shinkaevolve.yaml) |
+| HarnessBank | Group MiniAgent instruction repairs by diagnosis. Recombine with another cell and verify paired gains. | [Guide](../harnessbank.md) · [中文](../harnessbank.zh-CN.md) · [YAML](../../examples/quickstarts/harnessbank.yaml) |
 
 ## Match the Worker to the method
 
@@ -58,7 +59,7 @@ These are local implementation rules, not claims of complete upstream reproducti
 
 ## Interpret results
 
-The sixteen implementations adapt methods to FlashRSI's resource and evaluation interfaces. Registration makes a method selectable in the configuration. Consult each guide for supported capabilities and differences from the original method.
+The seventeen implementations adapt methods to FlashRSI's resource and evaluation interfaces. Registration makes a method selectable in the configuration. Consult each guide for supported capabilities and differences from the original method.
 
 The [overall results](../../README.md#overall-results) compare methods using DeepSeek-V4.1-Flash as Target and DeepSeek-V4-Pro as Worker. See the [experiment protocol](../experiments/protocol.md) for model aliases, SearchQA output limits and metadata corrections.
 
