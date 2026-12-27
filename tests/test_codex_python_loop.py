@@ -8,6 +8,7 @@ import pytest
 from codex_test_support import _events, _responses_server
 from codex_test_support import parity_source as parity_source
 
+from flashrsi._run_summary import _add_usage, _empty
 from flashrsi.agents import Codex
 from flashrsi.agents.codex.python_core.loop import ToolSchedule
 
@@ -57,6 +58,9 @@ def test_partial_failed_stream_executes_completed_tool_once(parity_source, tmp_p
 def test_end_turn_false_continues_and_uses_last_response_message(parity_source):
     first = _events(text="INTERIM", response_id="resp_first").decode()
     first = first.replace('"usage": {', '"end_turn": false, "usage": {')
+    first = first.replace(
+        '"cached_tokens": 5', '"cached_tokens": 5, "cache_write_tokens": 3'
+    )
     with _responses_server() as replay:
         replay.reset([(200, first.encode()), (200, _events())])
         result = asyncio.run(
@@ -65,6 +69,11 @@ def test_end_turn_false_continues_and_uses_last_response_message(parity_source):
         assert result.status == "finished", result.error_message
         assert result.output == "PARITY_ANSWER"
         assert result.usage["prompt_tokens"] == 40
+        summary = _empty()
+        _add_usage(summary, result.usage, set(), "target")
+        assert summary["input_tokens"] == 40
+        assert summary["cache_read_tokens"] == 10
+        assert summary["cache_write_tokens"] == 3
         assert "INTERIM" in json.dumps(replay.requests[1]["body"]["input"])
         assert not replay.steps and not replay.errors
 

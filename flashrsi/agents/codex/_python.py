@@ -514,6 +514,7 @@ async def run(agent, prompt, working_dir):
     usage = {
         "prompt_tokens": native_usage.get("input_tokens", 0),
         "completion_tokens": native_usage.get("output_tokens", 0),
+        "cache_creation_input_tokens": native_usage.get("cache_write_input_tokens", 0),
         "prompt_tokens_details": {
             "cached_tokens": native_usage.get("cached_input_tokens", 0)
         },
