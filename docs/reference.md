@@ -31,6 +31,7 @@ Use these detailed notes for version boundaries, method settings, source revisio
 | RRSI | [Selection rules, budgets, and costs](./rrsi.md) · [中文](./rrsi.zh-CN.md) |
 | Arbor | [Hypothesis tree, trunk adoption, and insight propagation](./arbor.md) · [中文](./arbor.zh-CN.md) |
 | ShinkaEvolve | [Island evolution, edit operators and novelty checks](./shinkaevolve.md) · [中文](./shinkaevolve.zh-CN.md) |
+| HarnessBank | [Semantic archive and paired verification](./harnessbank.md) · [中文](./harnessbank.zh-CN.md) |
 
 ## Benchmarks and environments
 

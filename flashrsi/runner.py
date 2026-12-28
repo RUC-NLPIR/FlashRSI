@@ -34,6 +34,7 @@ from flashrsi.algorithms import (
     DarwinX,
     EvoHarness,
     EvoPrompt,
+    HarnessBank,
     MetaHarness,
     ModularRSI,
     ShinkaEvolve,
@@ -139,6 +140,7 @@ _ALGORITHMS = {
     "skillopt": SkillOpt,
     "opro": OPRO,
     "gepa": GEPA,
+    "harnessbank": HarnessBank,
     "evoprompt": EvoPrompt,
 }
 _LOGGER = logging.getLogger(__name__)
