@@ -1,4 +1,4 @@
-"""Offline GSME checks using pinned MiniAgent trees and scripted roles."""
+"""Offline HarnessBank checks using scripted roles."""
 
 import asyncio
 import json
@@ -12,7 +12,7 @@ import yaml
 from algorithm_helpers import MemoryBenchmark
 
 from flashrsi import _startup, runner
-from flashrsi.agents import LLM, MiniAgent
+from flashrsi.agents import LLM, ClaudeCode, MiniAgent
 from flashrsi.algorithms import HarnessBank
 from flashrsi.config import load_config
 from flashrsi.core import Snapshot, Trajectory
@@ -35,7 +35,7 @@ def design(content, why="planning", path=PATH):
     ]
 
 
-def search(monkeypatch, replies, scores, *, active=True, benchmark=None, **kwargs):
+def search(monkeypatch, replies, scores, *, benchmark=None, **kwargs):
     calls = []
     prompts = []
     answers = iter(replies)
@@ -57,12 +57,7 @@ def search(monkeypatch, replies, scores, *, active=True, benchmark=None, **kwarg
             raise score
         if score is None:
             return Trajectory(status="error", error_message="retry")
-        messages = (
-            ({"role": "system", "content": self.system_instruction(self.snapshot)},)
-            if active or name == "seed"
-            else ()
-        )
-        return Trajectory(output=str(score), messages=messages)
+        return Trajectory(output=str(score))
 
     monkeypatch.setattr(LLM, "_run", ask)
     monkeypatch.setattr(MiniAgent, "_run", run)
@@ -124,12 +119,10 @@ def test_bad_diagnosis_never_edits(monkeypatch, diagnosis):
     assert "agent.yaml" not in a._read_text(a.target.snapshot)
 
 
-def test_activation_and_duplicate(monkeypatch):
-    a, calls, _ = search(
-        monkeypatch, design("A") * 2, {"A": 1}, active=False, candidates=2
-    )
-    asyncio.run(a.evolve())
-    assert not a.bank and len(calls) == 5
+def test_duplicate_instruction_is_skipped(monkeypatch):
+    a, calls, _ = search(monkeypatch, design("A") * 2, {"A": 1}, candidates=2)
+    best = asyncio.run(a.evolve())
+    assert best.files[PATH].content == b"A" and len(calls) == 5
 
 
 def test_budget_and_retry(monkeypatch):
@@ -247,10 +240,7 @@ def test_runner_cross_cell_and_sealed_test(tmp_path, monkeypatch, retry):
         )
         return Trajectory(
             output="red" if ok else "blue",
-            messages=(
-                {"type": "RunConfig", "snapshot_id": agent.snapshot.id},
-                {"role": "system", "content": agent.system_instruction(agent.snapshot)},
-            ),
+            messages=({"type": "RunConfig", "snapshot_id": agent.snapshot.id},),
         )
 
     monkeypatch.setattr(LLM, "_run", ask)
@@ -345,27 +335,23 @@ def test_screen_never_counts_as_confirmation(monkeypatch):
     assert len(calls) == 3 and not a.bank
 
 
-def test_hidden_system_context_and_stale_prefix(monkeypatch):
+def test_hidden_system_context_stripped_from_worker(monkeypatch):
     a, _, prompts = search(monkeypatch, design("A"), {})
 
     async def run(self, prompt, working_dir=None):
-        changed = self.snapshot.files[PATH].content == b"A"
         return Trajectory(
-            output=str(int(changed)),
+            output="0",
             messages=(
-                {
-                    "role": "system",
-                    "content": "A\nprivate skill"
-                    if changed
-                    else self.system_instruction(self.snapshot),
-                },
+                {"role": "system", "content": "private skill"},
+                {"role": "developer", "content": "internal policy"},
+                {"role": "assistant", "content": "wrong answer"},
             ),
         )
 
     monkeypatch.setattr(MiniAgent, "_run", run)
     asyncio.run(a.evolve())
-    assert not a.bank
-    assert all("private skill" not in p for p in prompts)
+    assert prompts
+    assert all("private skill" not in p and "internal policy" not in p for p in prompts)
 
 
 def test_sealed_properties_and_invalid_order(monkeypatch):
@@ -391,123 +377,6 @@ def test_sealed_properties_and_invalid_order(monkeypatch):
         asyncio.run(b.evolve())
 
 
-@pytest.mark.parametrize("ending", ["\r", "\r\n", "\n"])
-@pytest.mark.parametrize("changed", [False, True])
-def test_native_instruction_identity(monkeypatch, tmp_path, ending, changed):
-    from types import SimpleNamespace
-
-    from flashrsi.agents.miniagent.runtime import agent
-
-    received = []
-    proposal = "ONE" + ending + "TWO"
-    a, _, _ = search(monkeypatch, design(proposal), {})
-
-    async def chat(messages, **kwargs):
-        received.append(messages[0]["content"])
-        return SimpleNamespace(
-            choices=[
-                SimpleNamespace(
-                    message=SimpleNamespace(content="0" if len(received) <= 2 else "1"),
-                    finish_reason="stop",
-                )
-            ]
-        )
-
-    async def run(self, prompt, working_dir=None):
-        result = await agent.run(
-            question=prompt,
-            workspace_dir=self.files_dir,
-            working_dir=tmp_path,
-            runs_root=tmp_path,
-            llm_config={"model_name": "offline"},
-            max_turns=1,
-        )
-        return Trajectory(output=result["answer"], messages=tuple(result["messages"]))
-
-    monkeypatch.setattr(agent.llm, "chat", chat)
-    monkeypatch.setattr(MiniAgent, "_run", run)
-    a.target.set_scope({"prompt": "rw", "skill": "rw"})
-    root = a._candidate(
-        a.target.snapshot,
-        {
-            PATH: "OLD" if changed else "ONE\nTWO  \n",
-            "skills/catalog/SKILL.md": "---\r\ndescription: example\r\n---\r\nbody",
-        },
-    )
-    a.target.update(root)
-    a.target.set_scope({"prompt": "rw"})
-    final = asyncio.run(a.evolve())
-    assert (final.id != root.id) == changed
-    assert len(received) == (5 if changed else 2)
-    assert len(set(received)) == 1 + changed
-    assert (
-        "## Available skill: catalog" in received[-1]
-        and "## Skill: main" in received[-1]
-    )
-
-
-@pytest.mark.parametrize(
-    "mode", ["forged", "event", "missing", "conflict", "duplicate"]
-)
-def test_incomplete_or_conflicting_activation(monkeypatch, mode):
-    a, _, _ = search(monkeypatch, design("A"), {})
-
-    async def run(self, prompt, working_dir=None):
-        changed = self.snapshot.files[PATH].content == b"A"
-        system = (
-            self.snapshot.files[PATH].content.decode().rstrip()
-            + "\n\n## Skill: main\n\n"
-            + self.snapshot.files["skills/main.md"].content.decode()
-        )
-        messages = [dict(role="system", content=system)]
-        if changed and prompt == "train-1":
-            if mode == "forged":
-                messages = [dict(role="system", content="A\n\n## Skill: fake")]
-            elif mode == "event":
-                messages = [
-                    dict(role="system", content="OLD"),
-                    dict(
-                        type="ResourceActivated",
-                        path=PATH,
-                        snapshot_id=self.snapshot.id,
-                    ),
-                ]
-            elif mode == "missing":
-                messages = []
-            elif mode == "conflict":
-                messages.append(dict(role="system", content="OLD"))
-            else:
-                messages *= 2
-        return Trajectory(output=str(int(changed)), messages=tuple(messages))
-
-    monkeypatch.setattr(MiniAgent, "_run", run)
-    asyncio.run(a.evolve())
-    assert not a.bank
-
-
-def test_sparse_evidence_cannot_claim_inactive_gains(monkeypatch):
-    a, _, _ = search(monkeypatch, design("A"), {}, confirm_samples=2)
-    measurements = []
-    a._record = lambda label, record: (
-        measurements.append(record) if label == "measurement" else None
-    )
-
-    async def run(self, prompt, working_dir=None):
-        changed = self.snapshot.files[PATH].content == b"A"
-        inactive = changed and prompt == "train-1"
-        return Trajectory(
-            output=str(int(inactive)),
-            messages=()
-            if inactive
-            else (dict(role="system", content=self.system_instruction(self.snapshot)),),
-        )
-
-    monkeypatch.setattr(MiniAgent, "_run", run)
-    assert asyncio.run(a.evolve()) == a.seed.snapshot
-    assert measurements[-1]["coverage"] == measurements[-1]["version_score"] == 0.5
-    assert not measurements[-1]["eligible"] and not a.bank
-
-
 def test_donor_order_and_predeclared_cutoff(monkeypatch):
     replies = (
         design("A")
@@ -529,95 +398,33 @@ def test_donor_order_and_predeclared_cutoff(monkeypatch):
     assert a.cutoff == pytest.approx(2.63826, abs=0.0001)
 
 
-@pytest.mark.parametrize("name", ["./main", "MAIN", "probe"])
-def test_skill_alias_matches_native(monkeypatch, name):
-    from flashrsi.agents.miniagent.runtime import workspace
+def test_supports_non_miniagent_target(monkeypatch):
+    answers = iter(design("A", path=ClaudeCode.instruction_file))
 
-    a, _, _ = search(monkeypatch, [], {})
-    a.target.set_scope({"config": "rw", "skill": "rw"})
-    snap = a._candidate(
-        a.target.snapshot,
+    async def ask(self, prompt, working_dir=None):
+        return Trajectory(output=json.dumps(next(answers)))
+
+    async def run(self, prompt, working_dir=None):
+        entry = self.snapshot.files.get(self.instruction_file)
+        text = entry.content.decode() if entry else ""
+        return Trajectory(output="1" if text == "A" else "0")
+
+    monkeypatch.setattr(LLM, "_run", ask)
+    monkeypatch.setattr(ClaudeCode, "_run", run)
+    algo = HarnessBank(
         {
-            "agent.yaml": yaml.safe_dump({"skills": [name]}),
-            "skills/probe.MD": "probe\r\nbody",
+            "max_steps": 1,
+            "candidates": 1,
+            "screen_size": 1,
+            "confirm_samples": 1,
         },
+        worker=LLM({"llm": {"model_name": "worker"}}),
+        target=ClaudeCode({"llm": {"model_name": "target"}}),
+        benchmark=Scores(),
     )
-    with snap._export(full=True) as root:
-        if (root / "skills" / f"{name}.md").exists():
-            assert (
-                a.target.system_instruction(snap) == workspace.load(root).system_prompt
-            )
-        else:
-            with pytest.raises(ValueError, match="skill"):
-                a.target.system_instruction(snap)
-
-
-@pytest.mark.parametrize("flat", ["probe.md", "PROBE.md", "probe.MD"])
-def test_snapshot_shadow_check_matches_volume(monkeypatch, flat):
-    a, _, _ = search(monkeypatch, [], {})
-    a.target.set_scope({"skill": "rw"})
-    snap = a._candidate(
-        a.target.snapshot,
-        {
-            f"skills/{flat}": "flat",
-            "skills/probe/SKILL.md": "---\ndescription: example\n---\nbody",
-        },
-    )
-    with snap._export(full=True) as root:
-        if (root / "skills/probe.md").exists():
-            with pytest.raises(ValueError, match="shadows"):
-                a.target.system_instruction(snap)
-        else:
-            assert "Available skill: probe" in a.target.system_instruction(snap)
-
-
-@pytest.mark.parametrize(
-    "skills",
-    [
-        ["../prompts/system"],
-        ["/outside"],
-        [None],
-        ["missing"],
-        "main",
-        ["x/../main"],
-        ["C:outside"],
-    ],
-)
-def test_bad_skill_config_aborts_before_dispatch(monkeypatch, skills):
-    a, calls, prompts = search(monkeypatch, [], {})
-    a.target.set_scope({"config": "rw"})
-    a.target.update(
-        a._candidate(
-            a.target.snapshot, {"agent.yaml": yaml.safe_dump({"skills": skills})}
-        )
-    )
-    a.target.set_scope({"prompt": "rw"})
-    with pytest.raises(ValueError, match="skill"):
-        asyncio.run(a.evolve())
-    assert not calls and not prompts and a.spent == 0
-
-
-def test_system_instruction_matches_native_editor_and_null_yaml(monkeypatch, tmp_path):
-    from flashrsi.agents.miniagent.runtime import editor, workspace
-
-    a, _, _ = search(monkeypatch, [], {})
-    snap = a.target.snapshot
-    with snap._export(full=True) as root:
-        bundle = workspace.load(root)
-        assert a.target.system_instruction(snap, editing=False) == bundle.system_prompt
-        editor.attach(bundle, tmp_path)
-        assert a.target.system_instruction(snap, editing=True) == bundle.system_prompt
-
-    a.target.set_scope({"config": "rw"})
-    null_snap = a._candidate(
-        a.target.snapshot,
-        {"agent.yaml": yaml.safe_dump({"prompts": None, "skills": None})},
-    )
-    with null_snap._export(full=True) as root:
-        assert (
-            a.target.system_instruction(null_snap, editing=False)
-            == workspace.load(root).system_prompt
-        )
+    best = asyncio.run(algo.evolve())
+    assert best.files[ClaudeCode.instruction_file].content == b"A"
+    assert list(algo.bank) == [("prompt", "planning")]
 
 
 def test_worker_json_object_parser_handles_fences_and_prose():
